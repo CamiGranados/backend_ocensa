@@ -1,0 +1,16 @@
+Te damos la bienvenida, {{FirstName}}
+
+Se creó una cuenta para ti en {{AppName}}. Para empezar a usarla, solo falta que crees tu contraseña.
+
+Usuario: {{Email}}
+Empresa: {{CompanyName}}
+Rol: {{RoleName}}
+
+Crea tu contraseña aquí:
+{{InvitationUrl}}
+
+Este enlace vence en {{ExpirationHours}} horas y solo se puede usar una vez. Si vence, pide al administrador que te envíe una nueva invitación.
+
+Si no esperabas este correo, puedes ignorarlo. Nunca te pediremos tu contraseña por correo ni por teléfono.
+
+© {{Year}} {{AppName}}

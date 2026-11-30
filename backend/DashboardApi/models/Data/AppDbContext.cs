@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using DashboardApi.Models;
 
 namespace DashboardApi.Data
@@ -16,6 +17,9 @@ namespace DashboardApi.Data
         public DbSet<TargetScenario> TargetScenarios { get; set; }
         public DbSet<TankTargetPeriod> TankTargetPeriods { get; set; }
         public DbSet<Limits_Value> Limits_Values { get; set; }
+        public DbSet<Role> Roles { get; set; }
+        public DbSet<User> Users { get; set; }
+        public DbSet<UserInvitation> UserInvitations { get; set; }
 
         protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
         {
@@ -88,6 +92,84 @@ namespace DashboardApi.Data
                 .HasOne(t => t.Scenario)
                 .WithMany(s => s.TankTargetPeriods)
                 .HasForeignKey(t => t.ScenarioId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ----- Usuarios y roles -----
+
+            modelBuilder.Entity<Role>()
+                .HasIndex(r => r.Name)
+                .IsUnique();
+
+            // Default en BD = true. El sentinel en true hace que EF sí envíe un false explícito
+            // (con el sentinel por defecto, false, lo omitiría y la BD pondría true).
+            modelBuilder.Entity<Role>()
+                .Property(r => r.IsActive)
+                .HasDefaultValue(true)
+                .HasSentinel(true);
+
+            modelBuilder.Entity<Role>().HasData(
+                new Role { Id = 1, Name = RoleNames.Admin, IsActive = true },
+                new Role { Id = 2, Name = RoleNames.Operador, IsActive = true },
+                new Role { Id = 3, Name = RoleNames.SoloLectura, IsActive = true });
+
+            modelBuilder.Entity<User>()
+                .HasIndex(u => u.Email)
+                .IsUnique();
+
+            modelBuilder.Entity<User>()
+                .HasIndex(u => u.CompanyId);
+
+            modelBuilder.Entity<User>()
+                .HasIndex(u => u.RoleId);
+
+            modelBuilder.Entity<User>()
+                .Property(u => u.IsActive)
+                .HasDefaultValue(true)
+                .HasSentinel(true);
+
+            // SQL Server no guarda el "Kind" del DateTime: se marca como UTC al leer para que el
+            // JSON salga con "Z" y el front lo convierta bien a hora local.
+            var utc = new ValueConverter<DateTime, DateTime>(
+                v => v,
+                v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+            modelBuilder.Entity<User>().Property(u => u.CreatedAt).HasConversion(utc);
+            modelBuilder.Entity<User>().Property(u => u.UpdatedAt).HasConversion(utc);
+            modelBuilder.Entity<User>().Property(u => u.LastAccessAt).HasConversion(utc);
+
+            // Restrict: borrar una empresa o un rol no arrastra a sus usuarios.
+            // Company no lleva navegación inversa (su JSON se expone tal cual en listCompanies).
+            modelBuilder.Entity<User>()
+                .HasOne(u => u.Company)
+                .WithMany()
+                .HasForeignKey(u => u.CompanyId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<User>()
+                .HasOne(u => u.Role)
+                .WithMany()
+                .HasForeignKey(u => u.RoleId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ----- Invitaciones -----
+
+            // Se busca por el hash del token: único e indexado.
+            modelBuilder.Entity<UserInvitation>()
+                .HasIndex(i => i.TokenHash)
+                .IsUnique();
+
+            modelBuilder.Entity<UserInvitation>()
+                .HasIndex(i => i.UserId);
+
+            modelBuilder.Entity<UserInvitation>().Property(i => i.ExpiresAt).HasConversion(utc);
+            modelBuilder.Entity<UserInvitation>().Property(i => i.UsedAt).HasConversion(utc);
+            modelBuilder.Entity<UserInvitation>().Property(i => i.CreatedAt).HasConversion(utc);
+
+            // Restrict: no se borran usuarios (se desactivan), y si algún día se borra uno, que no
+            // arrastre en silencio su historial de invitaciones.
+            modelBuilder.Entity<UserInvitation>()
+                .HasOne(i => i.User)
+                .WithMany()
+                .HasForeignKey(i => i.UserId)
                 .OnDelete(DeleteBehavior.Restrict);
         }
     }

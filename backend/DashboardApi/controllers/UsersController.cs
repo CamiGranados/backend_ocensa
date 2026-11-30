@@ -1,0 +1,145 @@
+using Microsoft.AspNetCore.Mvc;
+using DashboardApi.DTOs;
+using DashboardApi.Services;
+
+// Gestión de usuarios de la plataforma. No hay borrado físico: PATCH {id}/status los desactiva.
+//
+// Errores (formato estándar de ASP.NET Core):
+//   400 → ValidationProblemDetails; "errors" trae la propiedad con problema (FirstName, Email,
+//         CompanyId, RoleId...) para que el front pinte el mensaje debajo del campo.
+//   409 → ValidationProblemDetails con status 409 y errors.Email (correo ya registrado).
+//   404 → ProblemDetails.
+//   503 → ProblemDetails (reenvío de invitación: el servidor de correo falló).
+//
+// TODO(auth): cuando exista autenticación, restringir todo el controlador a administradores
+// (incluye resend-invitation): [Authorize(Roles = RoleNames.Admin)]  (RoleNames en DashboardApi.Models)
+[ApiController]
+[Route("api/[controller]")]
+public class UsersController : ControllerBase
+{
+    private readonly IUserService _userService;
+    private readonly IInvitationService _invitationService;
+
+    public UsersController(IUserService userService, IInvitationService invitationService)
+    {
+        _userService = userService;
+        _invitationService = invitationService;
+    }
+
+    // GET: api/users?page=1&pageSize=10&companyId=1&roleId=2&isActive=true&search=ana
+    [HttpGet]
+    public async Task<ActionResult<PagedResultDto<UserResponseDto>>> GetUsers(
+        [FromQuery] UserListRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _userService.GetUsersAsync(request, cancellationToken);
+        return Ok(result);
+    }
+
+    // GET: api/users/5
+    [HttpGet("{id:long}")]
+    public async Task<ActionResult<UserResponseDto>> GetUser(long id, CancellationToken cancellationToken)
+    {
+        var user = await _userService.GetUserAsync(id, cancellationToken);
+        return user is null ? UserNotFound() : Ok(user);
+    }
+
+    // POST: api/users
+    // No recibe contraseña: se envía un correo de invitación para que el usuario la defina.
+    // Si el correo falla el usuario igual queda creado (201) con invitationSent = false.
+    [HttpPost]
+    public async Task<ActionResult<CreateUserResponseDto>> CreateUser(
+        [FromBody] UserRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _userService.CreateUserAsync(request, cancellationToken);
+        if (result.Status != UserResultStatus.Ok)
+            return ToErrorResult(result.Status);
+
+        var response = new CreateUserResponseDto { User = result.User!, InvitationSent = result.InvitationSent };
+        return CreatedAtAction(nameof(GetUser), new { id = result.User!.Id }, response);
+    }
+
+    // POST: api/users/5/resend-invitation
+    // Genera un enlace nuevo (el anterior deja de servir) y lo envía. 204 si se envió.
+    [HttpPost("{id:long}/resend-invitation")]
+    public async Task<IActionResult> ResendInvitation(long id, CancellationToken cancellationToken)
+    {
+        var result = await _invitationService.CreateAndSendAsync(id, cancellationToken);
+
+        return result switch
+        {
+            InvitationResult.Sent => NoContent(),
+            InvitationResult.UserNotFound => UserNotFound(),
+            InvitationResult.PasswordAlreadySet => Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "El usuario ya definió su contraseña."),
+            InvitationResult.UserInactive => Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "El usuario está inactivo. Actívelo antes de reenviar la invitación."),
+            InvitationResult.EmailFailed => Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "No se pudo enviar el correo de invitación. Intente de nuevo más tarde."),
+            _ => throw new ArgumentOutOfRangeException(nameof(result), result, null)
+        };
+    }
+
+    // PUT: api/users/5
+    [HttpPut("{id:long}")]
+    public async Task<ActionResult<UserResponseDto>> UpdateUser(
+        long id,
+        [FromBody] UserRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _userService.UpdateUserAsync(id, request, cancellationToken);
+        if (result.Status != UserResultStatus.Ok)
+            return ToErrorResult(result.Status);
+
+        return Ok(result.User);
+    }
+
+    // PATCH: api/users/5/status
+    [HttpPatch("{id:long}/status")]
+    public async Task<ActionResult<UserResponseDto>> UpdateStatus(
+        long id,
+        [FromBody] UpdateUserStatusRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _userService.UpdateStatusAsync(id, request.IsActive!.Value, cancellationToken);
+        if (result.Status != UserResultStatus.Ok)
+            return ToErrorResult(result.Status);
+
+        return Ok(result.User);
+    }
+
+    private ActionResult ToErrorResult(UserResultStatus status) => status switch
+    {
+        UserResultStatus.NotFound => UserNotFound(),
+        UserResultStatus.CompanyNotFound => FieldError(
+            nameof(UserRequestDto.CompanyId), "La empresa seleccionada no existe.",
+            StatusCodes.Status400BadRequest, "Hay errores de validación."),
+        UserResultStatus.RoleNotFound => FieldError(
+            nameof(UserRequestDto.RoleId), "El rol seleccionado no existe o está inactivo.",
+            StatusCodes.Status400BadRequest, "Hay errores de validación."),
+        UserResultStatus.EmailInUse => FieldError(
+            nameof(UserRequestDto.Email), "Ya existe un usuario con este correo.",
+            StatusCodes.Status409Conflict, "El correo ya está registrado."),
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null)
+    };
+
+    // Mismo formato que la validación automática de [ApiController], con el campo en "errors".
+    private ActionResult FieldError(string field, string message, int statusCode, string title)
+    {
+        ModelState.AddModelError(field, message);
+        return ValidationProblem(
+            detail: null,
+            instance: null,
+            statusCode: statusCode,
+            title: title,
+            type: null,
+            modelStateDictionary: ModelState);
+    }
+
+    private ActionResult UserNotFound() =>
+        Problem(statusCode: StatusCodes.Status404NotFound, title: "Usuario no encontrado.");
+}
