@@ -1,11 +1,1 @@
-{
-  "Version": 1,
-  "Hash": "scJoBF6R1sEUv3Irr9V65uQKvJmkGl3wIX8JejLL4xg=",
-  "Source": "DashboardApi",
-  "BasePath": "_content/DashboardApi",
-  "Mode": "Default",
-  "ManifestType": "Build",
-  "ReferencedProjectsConfiguration": [],
-  "DiscoveryPatterns": [],
-  "Assets": []
-}
+{"Version":1,"Hash":"VVYm5bsxDv/w/edpFcOiM+kb+5069ZGy93HwRofXCiU=","Source":"DashboardApi","BasePath":"/","Mode":"Root","ManifestType":"Build","ReferencedProjectsConfiguration":[],"DiscoveryPatterns":[],"Assets":[],"Endpoints":[]}

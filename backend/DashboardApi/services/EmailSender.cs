@@ -7,8 +7,14 @@ using DashboardApi.Config;
 
 namespace DashboardApi.Services;
 
+// Imagen que viaja dentro del correo; el HTML la muestra con <img src="cid:{ContentId}">.
+// Así se ve aunque el cliente de correo no pueda llegar a ninguna URL nuestra (p.ej. localhost).
+public record EmailInlineImage(string ContentId, string FileName, byte[] Content);
+
 // Un correo ya armado: versión HTML + versión de texto plano (multipart/alternative).
-public record EmailMessage(string To, string ToName, string Subject, string HtmlBody, string TextBody);
+public record EmailMessage(
+    string To, string ToName, string Subject, string HtmlBody, string TextBody,
+    IReadOnlyList<EmailInlineImage>? InlineImages = null);
 
 // Interface
 // La lógica (invitaciones, etc.) solo conoce esta interfaz. Para pasar a SendGrid o Amazon SES
@@ -42,11 +48,14 @@ public class SmtpEmailSender : IEmailSender
         mime.From.Add(new MailboxAddress(_options.FromName, _options.From));
         mime.To.Add(new MailboxAddress(message.ToName, message.To));
         mime.Subject = message.Subject;
-        mime.Body = new BodyBuilder
+        var body = new BodyBuilder
         {
             HtmlBody = message.HtmlBody,
             TextBody = message.TextBody
-        }.ToMessageBody();
+        };
+        foreach (var image in message.InlineImages ?? [])
+            body.LinkedResources.Add(image.FileName, image.Content).ContentId = image.ContentId;
+        mime.Body = body.ToMessageBody();
 
         var security = !_options.UseSsl
             ? SecureSocketOptions.None

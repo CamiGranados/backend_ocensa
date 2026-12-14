@@ -11,6 +11,8 @@
 <noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript>
 <style>td,th,div,p,a,h1,span{font-family:"Segoe UI",Arial,sans-serif !important;}</style>
 <![endif]-->
+<!-- Fuentes: Inter (diseño) solo carga en clientes que aceptan fuentes web (Apple Mail, iOS, Thunderbird...).
+     Gmail ignora fuentes externas y solo trae Google Sans/Roboto, por eso van después; Outlook cae en Segoe UI. -->
 <!--[if !mso]><!-->
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <!--<![endif]-->
@@ -44,8 +46,11 @@
           <td style="padding:0 0 24px 0;">
             <table role="presentation" cellpadding="0" cellspacing="0" border="0">
               <tr>
-                <td width="36" height="36" align="center" valign="middle" style="width:36px; height:36px; background-color:#0B3460; border-radius:10px; color:#FFFFFF; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:14px; font-weight:700; line-height:36px;">{{AppInitials}}</td>
-                <td style="padding-left:12px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:16px; font-weight:600; color:#0F2744;">{{AppName}}</td>
+                <!-- Logo incrustado en el correo (cid:app-logo): lo adjunta InvitationService desde Templates/Emails/logo.png. -->
+                <td width="36" height="36" valign="middle" style="width:36px; height:36px;">
+                  <img src="cid:app-logo" width="36" height="36" alt="" style="display:block; width:36px; height:36px; border:0; outline:none; border-radius:10px;">
+                </td>
+                <td style="padding-left:12px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:18px; font-weight:600; color:#0F2744;">{{AppName}}</td>
               </tr>
             </table>
           </td>
@@ -53,30 +58,37 @@
 
         <!-- ===== Tarjeta ===== -->
         <tr>
-          <td class="card-pad" style="background-color:#FFFFFF; border:1px solid #E2E8F0; border-radius:16px; padding:36px 36px 32px 36px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; color:#0F2744;">
+          <td class="card-pad" style="background-color:#FFFFFF; border:1px solid #E2E8F0; border-radius:16px; padding:36px 36px 32px 36px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; color:#0F2744;">
 
-            <!-- Ícono -->
-            <img src="{{AssetsBaseUrl}}/email/icon-mail.png" width="48" height="48" alt="" style="display:block; width:48px; height:48px; border:0; outline:none;">
+            <!-- Ícono: recuadro de 48 px con el sobre centrado. El sobre va incrustado (cid:icon-mail):
+                 lo adjunta InvitationService desde Templates/Emails/email.png. -->
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td width="48" height="48" align="center" valign="middle" bgcolor="#E8EEF7" style="width:48px; height:48px; background-color:#E8EEF7; border-radius:12px;">
+                  <img src="cid:icon-mail" width="22" height="22" alt="" style="display:block; margin:0 auto; width:22px; height:22px; border:0; outline:none;">
+                </td>
+              </tr>
+            </table>
 
             <!-- Título -->
-            <h1 class="h1" style="margin:24px 0 0 0; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:26px; line-height:34px; font-weight:700; color:#0F2744; letter-spacing:-0.3px;">Te damos la bienvenida,<br>{{FirstName}}</h1>
+            <h1 class="h1" style="margin:24px 0 0 0; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:26px; line-height:34px; font-weight:700; color:#0F2744; letter-spacing:-0.3px;">Te damos la bienvenida,<br>{{FirstName}}</h1>
 
             <!-- Texto -->
-            <p style="margin:14px 0 0 0; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:15px; line-height:24px; color:#475569;">Se creó una cuenta para ti en {{AppName}}. Para empezar a usarla, solo falta que crees tu contraseña.</p>
+            <p style="margin:14px 0 0 0; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:15px; line-height:24px; color:#475569;">Se creó una cuenta para ti en {{AppName}}. Para empezar a usarla, solo falta que crees tu contraseña.</p>
 
             <!-- Datos de la cuenta -->
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:24px; background-color:#F5F7FB; border:1px solid #DDE3EC; border-radius:12px; border-collapse:separate;">
               <tr>
-                <td class="row-label" style="padding:16px 0 6px 20px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; color:#64748B;">Usuario</td>
-                <td class="row-value" align="right" style="padding:16px 20px 6px 12px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; font-weight:600; color:#0F2744; word-break:break-all;">{{Email}}</td>
+                <td class="row-label" style="padding:16px 0 6px 20px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; color:#64748B;">Usuario</td>
+                <td class="row-value" align="right" style="padding:16px 20px 6px 12px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; font-weight:600; color:#0F2744; word-break:break-all;">{{Email}}</td>
               </tr>
               <tr>
-                <td class="row-label" style="padding:6px 0 6px 20px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; color:#64748B;">Empresa</td>
-                <td class="row-value" align="right" style="padding:6px 20px 6px 12px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; font-weight:600; color:#0F2744;">{{CompanyName}}</td>
+                <td class="row-label" style="padding:6px 0 6px 20px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; color:#64748B;">Empresa</td>
+                <td class="row-value" align="right" style="padding:6px 20px 6px 12px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; font-weight:600; color:#0F2744;">{{CompanyName}}</td>
               </tr>
               <tr>
-                <td class="row-label" style="padding:6px 0 16px 20px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; color:#64748B;">Rol</td>
-                <td class="row-value" align="right" style="padding:6px 20px 16px 12px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; font-weight:600; color:#0F2744;">{{RoleName}}</td>
+                <td class="row-label" style="padding:6px 0 16px 20px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; color:#64748B;">Rol</td>
+                <td class="row-value" align="right" style="padding:6px 20px 16px 12px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; font-weight:600; color:#0F2744;">{{RoleName}}</td>
               </tr>
             </table>
 
@@ -91,14 +103,14 @@
                   </v:roundrect>
                   <![endif]-->
                   <!--[if !mso]><!-->
-                  <a href="{{InvitationUrl}}" target="_blank" style="display:block; padding:15px 24px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:15px; line-height:20px; font-weight:600; color:#FFFFFF; text-decoration:none; border-radius:10px;">Crear mi contraseña</a>
+                  <a href="{{InvitationUrl}}" target="_blank" style="display:block; padding:15px 24px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:15px; line-height:20px; font-weight:600; color:#FFFFFF; text-decoration:none; border-radius:10px;">Crear mi contraseña</a>
                   <!--<![endif]-->
                 </td>
               </tr>
             </table>
 
             <!-- Vencimiento -->
-            <p style="margin:18px 0 0 0; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:13px; line-height:21px; color:#64748B;">Este enlace vence en <strong style="color:#0F2744; font-weight:700;">{{ExpirationHours}} horas</strong> y solo se puede usar una vez. Si vence, pide al administrador que te envíe una nueva invitación.</p>
+            <p style="margin:18px 0 0 0; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:13px; line-height:21px; color:#64748B;">Este enlace vence en <strong style="color:#0F2744; font-weight:700;">{{ExpirationHours}} horas</strong> y solo se puede usar una vez. Si vence, pide al administrador que te envíe una nueva invitación.</p>
 
             <!-- Separador -->
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:22px;">
@@ -106,8 +118,8 @@
             </table>
 
             <!-- Enlace alternativo -->
-            <p style="margin:18px 0 0 0; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:12px; line-height:20px; color:#64748B;">¿El botón no funciona? Copia y pega este enlace en tu navegador:</p>
-            <p style="margin:2px 0 0 0; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:12px; line-height:20px; font-weight:500; word-break:break-all;">
+            <p style="margin:18px 0 0 0; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:12px; line-height:20px; color:#64748B;">¿El botón no funciona? Copia y pega este enlace en tu navegador:</p>
+            <p style="margin:2px 0 0 0; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:12px; line-height:20px; font-weight:500; word-break:break-all;">
               <a href="{{InvitationUrl}}" target="_blank" style="color:#0B3460; text-decoration:none;">{{InvitationUrl}}</a>
             </p>
           </td>
@@ -115,12 +127,12 @@
 
         <!-- ===== Pie ===== -->
         <tr>
-          <td align="center" style="padding:28px 24px 0 24px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:12px; line-height:20px; color:#64748B;">
-            Si no esperabas este correo, puedes ignorarlo. Nunca te pediremos tu contraseña por correo ni por teléfono.
+          <td align="center" style="padding:28px 24px 0 24px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:12px; line-height:20px; color:#64748B;">
+            Si no esperabas este correo, puedes ignorarlo. Nunca solicitaremos tu contraseña por correo ni por teléfono.
           </td>
         </tr>
         <tr>
-          <td align="center" style="padding:14px 24px 0 24px; font-family:'Inter','Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:12px; line-height:20px; color:#64748B;">
+          <td align="center" style="padding:14px 24px 0 24px; font-family:'Inter','Google Sans',Roboto,'Segoe UI',Helvetica,Arial,sans-serif; font-size:12px; line-height:20px; color:#64748B;">
             &copy; {{Year}} {{AppName}}
           </td>
         </tr>

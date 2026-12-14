@@ -113,8 +113,6 @@ public class InvitationService : IInvitationService
             var values = new Dictionary<string, string>
             {
                 ["AppName"] = _options.AppName,
-                ["AppInitials"] = _options.AppInitials,
-                ["AssetsBaseUrl"] = (string.IsNullOrWhiteSpace(_options.AssetsBaseUrl) ? _options.FrontendBaseUrl : _options.AssetsBaseUrl).TrimEnd('/'),
                 ["FirstName"] = user.FirstName,
                 ["Email"] = user.Email,
                 ["CompanyName"] = user.CompanyName,
@@ -126,9 +124,15 @@ public class InvitationService : IInvitationService
 
             var html = await _renderer.RenderAsync("InvitationEmail.html", values, cancellationToken);
             var text = await _renderer.RenderAsync("InvitationEmail.txt", values, cancellationToken);
+            // Van dentro del correo; la plantilla las muestra con <img src="cid:...">.
+            EmailInlineImage[] images =
+            [
+                new("app-logo", "logo.png", _renderer.GetAsset("logo.png")),
+                new("icon-mail", "email.png", _renderer.GetAsset("email.png"))
+            ];
 
             await _emailSender.SendAsync(
-                new EmailMessage(user.Email, user.FirstName, $"Invitación a {_options.AppName}", html, text),
+                new EmailMessage(user.Email, user.FirstName, $"Invitación a {_options.AppName}", html, text, images),
                 cancellationToken);
 
             return InvitationResult.Sent;

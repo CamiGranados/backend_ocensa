@@ -13,6 +13,10 @@ public interface IEmailTemplateRenderer
     // con un nombre de usuario, p.ej.); en .txt van tal cual.
     // Lanza InvalidOperationException si la plantilla no existe o le queda un marcador sin valor.
     Task<string> RenderAsync(string templateFile, IReadOnlyDictionary<string, string> values, CancellationToken cancellationToken);
+
+    // Bytes de un archivo de Templates/Emails (p.ej. logo.png, para incrustarlo con cid:).
+    // Lanza InvalidOperationException si no existe.
+    byte[] GetAsset(string fileName);
 }
 
 // Implementation
@@ -22,6 +26,7 @@ public class EmailTemplateRenderer : IEmailTemplateRenderer
     private static readonly Regex Placeholder = new(@"\{\{(\w+)\}\}", RegexOptions.Compiled);
 
     private readonly ConcurrentDictionary<string, string> _cache = new();
+    private readonly ConcurrentDictionary<string, byte[]> _assets = new();
 
     public Task<string> RenderAsync(string templateFile, IReadOnlyDictionary<string, string> values, CancellationToken cancellationToken)
     {
@@ -40,15 +45,30 @@ public class EmailTemplateRenderer : IEmailTemplateRenderer
         return Task.FromResult(result);
     }
 
+    public byte[] GetAsset(string fileName) => _assets.GetOrAdd(fileName, LoadAsset);
+
     private static string LoadTemplate(string templateFile)
+    {
+        using var stream = OpenResource(templateFile);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    private static byte[] LoadAsset(string fileName)
+    {
+        using var stream = OpenResource(fileName);
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    private static Stream OpenResource(string fileName)
     {
         var assembly = Assembly.GetExecutingAssembly();
         var resourceName = assembly.GetManifestResourceNames()
-            .FirstOrDefault(n => n.EndsWith($".Templates.Emails.{templateFile}", StringComparison.Ordinal))
-            ?? throw new InvalidOperationException($"No se encontró la plantilla de correo {templateFile}.");
+            .FirstOrDefault(n => n.EndsWith($".Templates.Emails.{fileName}", StringComparison.Ordinal))
+            ?? throw new InvalidOperationException($"No se encontró el archivo de correo {fileName}.");
 
-        using var stream = assembly.GetManifestResourceStream(resourceName)!;
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
+        return assembly.GetManifestResourceStream(resourceName)!;
     }
 }

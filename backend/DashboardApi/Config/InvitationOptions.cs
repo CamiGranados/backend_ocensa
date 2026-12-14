@@ -10,9 +10,5 @@ namespace DashboardApi.Config
         public int ExpirationHours { get; set; } = 48;
 
         public string AppName { get; set; } = "CIC Analytics";
-        public string AppInitials { get; set; } = "CA";
-
-        // Dónde está publicado /email/icon-mail.png. Vacío → se usa FrontendBaseUrl.
-        public string? AssetsBaseUrl { get; set; }
     }
 }
