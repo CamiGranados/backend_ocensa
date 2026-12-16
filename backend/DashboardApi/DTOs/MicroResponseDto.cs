@@ -21,6 +21,8 @@ public class MicroRecordDto
     public decimal? BAntPlanct { get; set; }
     public decimal? ThpsPercent { get; set; }
     public string StandardSamplingType { get; set; } = string.Empty;
+    // Punto de muestreo (DO / DC). Vacío en los registros antiguos que no lo traían.
+    public string SamplingPoint { get; set; } = string.Empty;
 }
 
 // Porcentaje de registros en control (valor <= 10^2) por variable, agrupado por mes

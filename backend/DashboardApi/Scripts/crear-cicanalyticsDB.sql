@@ -2,7 +2,7 @@
     crear-cicanalyticsDB.sql
     ------------------------
     Crea la BD cicanalyticsDB (si no existe) y le aplica todas las migraciones
-    de EF del proyecto (14, hasta AgregarInvitacionesUsuario).
+    de EF del proyecto (15, hasta LimitesOperacionales).
 
     Es idempotente: cada migración se salta si ya está en __EFMigrationsHistory,
     así que se puede ejecutar varias veces, sobre una BD vacía o una a medias.
@@ -25,7 +25,7 @@
 
 -- -------------------------------------------- PRUEBA LOCAL
 -- Crea la BD cicanalyticsDB (si no existe) y le aplica todas las migraciones
---   de EF del proyecto (14, hasta AgregarInvitacionesUsuario).
+--   de EF del proyecto (15, hasta LimitesOperacionales).
 --Uso (SSMS conectado al servidor con F5, o):
 -- sqlcmd -S 192.168.60.30 -U sa -P <clave> -C -I -i backend/DashboardApi/Scripts/crear-cicanalyticsDB.sql
 
@@ -1504,6 +1504,83 @@ IF NOT EXISTS (
 BEGIN
     INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
     VALUES (N'20261130204510_AgregarInvitacionesUsuario', N'8.0.6');
+END;
+GO
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261216193551_LimitesOperacionales'
+)
+BEGIN
+    DECLARE @var28 sysname;
+    SELECT @var28 = [d].[name]
+    FROM [sys].[default_constraints] [d]
+    INNER JOIN [sys].[columns] [c] ON [d].[parent_column_id] = [c].[column_id] AND [d].[parent_object_id] = [c].[object_id]
+    WHERE ([d].[parent_object_id] = OBJECT_ID(N'[Limits_Values]') AND [c].[name] = N'VariableName');
+    IF @var28 IS NOT NULL EXEC(N'ALTER TABLE [Limits_Values] DROP CONSTRAINT [' + @var28 + '];');
+    ALTER TABLE [Limits_Values] ALTER COLUMN [VariableName] nvarchar(100) NOT NULL;
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261216193551_LimitesOperacionales'
+)
+BEGIN
+    ALTER TABLE [Limits_Values] ADD [VariableKey] nvarchar(50) NULL;
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261216193551_LimitesOperacionales'
+)
+BEGIN
+    IF EXISTS (SELECT * FROM [sys].[identity_columns] WHERE [name] IN (N'Id', N'DateRegistered', N'MaxValue', N'MinValue', N'VariableKey', N'VariableName') AND [object_id] = OBJECT_ID(N'[Limits_Values]'))
+        SET IDENTITY_INSERT [Limits_Values] ON;
+    EXEC(N'INSERT INTO [Limits_Values] ([Id], [DateRegistered], [MaxValue], [MinValue], [VariableKey], [VariableName])
+    VALUES (CAST(1 AS bigint), ''2026-12-16T12:00:00.0000000Z'', 35.0, -35.0, N''temperatureC'', N''Temperatura''),
+    (CAST(2 AS bigint), ''2026-12-16T12:00:00.0000000Z'', 0.5, 0.0, N''h2S'', N''H2S''),
+    (CAST(3 AS bigint), ''2026-12-16T12:00:00.0000000Z'', 7.5, 5.0, N''ph'', N''pH''),
+    (CAST(4 AS bigint), ''2026-12-16T12:00:00.0000000Z'', 5000.0, 0.0, N''conductivity'', N''Conductividad''),
+    (CAST(5 AS bigint), ''2026-12-16T12:00:00.0000000Z'', 500.0, 0.0, N''alkalinity'', N''Alcalinidad''),
+    (CAST(6 AS bigint), ''2026-12-16T12:00:00.0000000Z'', 150.0, 0.0, N''calcium'', N''Calcio'')');
+    IF EXISTS (SELECT * FROM [sys].[identity_columns] WHERE [name] IN (N'Id', N'DateRegistered', N'MaxValue', N'MinValue', N'VariableKey', N'VariableName') AND [object_id] = OBJECT_ID(N'[Limits_Values]'))
+        SET IDENTITY_INSERT [Limits_Values] OFF;
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261216193551_LimitesOperacionales'
+)
+BEGIN
+    EXEC(N'CREATE UNIQUE INDEX [IX_Limits_Values_VariableKey] ON [Limits_Values] ([VariableKey]) WHERE [VariableKey] IS NOT NULL');
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261216193551_LimitesOperacionales'
+)
+BEGIN
+    CREATE UNIQUE INDEX [IX_Limits_Values_VariableName] ON [Limits_Values] ([VariableName]);
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261216193551_LimitesOperacionales'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261216193551_LimitesOperacionales', N'8.0.6');
 END;
 GO
 

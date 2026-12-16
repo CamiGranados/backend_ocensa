@@ -84,7 +84,7 @@ public class BiocideEfficacyService : IBiocideEfficacyService
 
         return new BiocideEfficacyResponseDto
         {
-            ByInjectionWindow = BuildInjectionWindowSummary(rows),
+            ByInjectionWindow = BuildInjectionWindowSummary(rows, new PeriodFilter(request.Years, request.Months)),
             BySample = BuildSampleSummary(rows),
             ThpsByControlStatus = BuildThpsByControlStatus(rows)
         };
@@ -111,7 +111,7 @@ public class BiocideEfficacyService : IBiocideEfficacyService
         bool? ControlledOverall,
         int? DaysToRebound);
 
-    private static InjectionWindowEfficacyDto BuildInjectionWindowSummary(List<SampleRow> rows)
+    private static InjectionWindowEfficacyDto BuildInjectionWindowSummary(List<SampleRow> rows, PeriodFilter period)
     {
         var beforeIndexes = rows
             .Select((row, index) => (row, index))
@@ -126,7 +126,10 @@ public class BiocideEfficacyService : IBiocideEfficacyService
             var startIndex = beforeIndexes[w];
             var endIndex = w + 1 < beforeIndexes.Count ? beforeIndexes[w + 1] : rows.Count;
             var before = rows[startIndex];
-            var followUp = rows.GetRange(startIndex + 1, endIndex - startIndex - 1);
+            // Si el filtro salta un mes o un año, lo que viene después del hueco es de otra inyección.
+            var followUp = rows.GetRange(startIndex + 1, endIndex - startIndex - 1)
+                .TakeWhile(r => !period.SkipsMonthBetween(before.Date, r.Date))
+                .ToList();
 
             var bsr = EvaluateColumn(followUp, before.Date, r => r.BsrPlanct);
             var bpa = EvaluateColumn(followUp, before.Date, r => r.BpaPlanct);

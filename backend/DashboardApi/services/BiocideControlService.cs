@@ -128,7 +128,7 @@ public class BiocideControlService : IBiocideControlService
             })
             .ToList();
 
-        var windows = BuildInjectionWindows(rows);
+        var windows = BuildInjectionWindows(rows, new PeriodFilter(request.Years, request.Months));
 
         return new BiocideControlResponseDto
         {
@@ -155,7 +155,7 @@ public class BiocideControlService : IBiocideControlService
         decimal? Calcium,
         decimal? BswPercent);
 
-    private static List<BiocideControlWindowDto> BuildInjectionWindows(List<MeasurementRow> rows)
+    private static List<BiocideControlWindowDto> BuildInjectionWindows(List<MeasurementRow> rows, PeriodFilter period)
     {
         var beforeIndexes = rows
             .Select((row, index) => (row, index))
@@ -171,13 +171,17 @@ public class BiocideControlService : IBiocideControlService
             var startIndex = beforeIndexes[w];
             var endIndex = w + 1 < beforeIndexes.Count ? beforeIndexes[w + 1] : rows.Count;
             var before = rows[startIndex];
-            var followUp = rows.GetRange(startIndex + 1, endIndex - startIndex - 1);
+            // Si el filtro salta un mes o un año, lo que viene después del hueco es de otra inyección.
+            var followUp = rows.GetRange(startIndex + 1, endIndex - startIndex - 1)
+                .TakeWhile(r => !period.SkipsMonthBetween(before.Date, r.Date))
+                .ToList();
 
             windows.Add(new BiocideControlWindowDto
             {
                 InjectionDate = before.Date,
                 Controlled = DetermineControlled(followUp),
                 DaysSinceLastInjection = previousInjectionDate.HasValue
+                    && !period.SkipsMonthBetween(previousInjectionDate.Value, before.Date)
                     ? (int)(before.Date - previousInjectionDate.Value).TotalDays
                     : null,
                 ThpsPercent = before.ThpsPercent,

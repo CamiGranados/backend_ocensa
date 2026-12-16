@@ -58,13 +58,81 @@ namespace DashboardApi.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("decimal(18,4)");
 
+                    b.Property<string>("VariableKey")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
                     b.Property<string>("VariableName")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("VariableKey")
+                        .IsUnique()
+                        .HasFilter("[VariableKey] IS NOT NULL");
+
+                    b.HasIndex("VariableName")
+                        .IsUnique();
+
                     b.ToTable("Limits_Values");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1L,
+                            DateRegistered = new DateTime(2026, 12, 16, 12, 0, 0, 0, DateTimeKind.Utc),
+                            MaxValue = 35m,
+                            MinValue = -35m,
+                            VariableKey = "temperatureC",
+                            VariableName = "Temperatura"
+                        },
+                        new
+                        {
+                            Id = 2L,
+                            DateRegistered = new DateTime(2026, 12, 16, 12, 0, 0, 0, DateTimeKind.Utc),
+                            MaxValue = 0.5m,
+                            MinValue = 0m,
+                            VariableKey = "h2S",
+                            VariableName = "H2S"
+                        },
+                        new
+                        {
+                            Id = 3L,
+                            DateRegistered = new DateTime(2026, 12, 16, 12, 0, 0, 0, DateTimeKind.Utc),
+                            MaxValue = 7.5m,
+                            MinValue = 5m,
+                            VariableKey = "ph",
+                            VariableName = "pH"
+                        },
+                        new
+                        {
+                            Id = 4L,
+                            DateRegistered = new DateTime(2026, 12, 16, 12, 0, 0, 0, DateTimeKind.Utc),
+                            MaxValue = 5000m,
+                            MinValue = 0m,
+                            VariableKey = "conductivity",
+                            VariableName = "Conductividad"
+                        },
+                        new
+                        {
+                            Id = 5L,
+                            DateRegistered = new DateTime(2026, 12, 16, 12, 0, 0, 0, DateTimeKind.Utc),
+                            MaxValue = 500m,
+                            MinValue = 0m,
+                            VariableKey = "alkalinity",
+                            VariableName = "Alcalinidad"
+                        },
+                        new
+                        {
+                            Id = 6L,
+                            DateRegistered = new DateTime(2026, 12, 16, 12, 0, 0, 0, DateTimeKind.Utc),
+                            MaxValue = 150m,
+                            MinValue = 0m,
+                            VariableKey = "calcium",
+                            VariableName = "Calcio"
+                        });
                 });
 
             modelBuilder.Entity("DashboardApi.Models.Measurement", b =>

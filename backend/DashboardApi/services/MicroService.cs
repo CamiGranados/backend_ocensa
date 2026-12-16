@@ -62,7 +62,8 @@ public class MicroService : IMicroService
                 BhtPlanct = m.BHT_planct,
                 BAntPlanct = m.BAnT_planct,
                 ThpsPercent = m.THPS_percent,
-                StandardSamplingType = m.Standard_Sampling_Type
+                StandardSamplingType = m.Standard_Sampling_Type,
+                SamplingPoint = m.Sampling_Point
             })
             .ToListAsync(cancellationToken);
 

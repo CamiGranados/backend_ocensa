@@ -30,6 +30,7 @@ builder.Services.AddScoped<DashboardApi.Services.IMonthlyInjectionsService, Dash
 builder.Services.AddScoped<DashboardApi.Services.IBiocideControlService, DashboardApi.Services.BiocideControlService>();
 builder.Services.AddScoped<DashboardApi.Services.IBiocideEfficacyService, DashboardApi.Services.BiocideEfficacyService>();
 builder.Services.AddScoped<DashboardApi.Services.IUserService, DashboardApi.Services.UserService>();
+builder.Services.AddScoped<DashboardApi.Services.ILimitsService, DashboardApi.Services.LimitsService>();
 builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlServer(
     builder.Configuration.GetConnectionString("DefaultConnection")));
 

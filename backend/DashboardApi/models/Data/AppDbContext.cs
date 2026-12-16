@@ -171,6 +171,30 @@ namespace DashboardApi.Data
                 .WithMany()
                 .HasForeignKey(i => i.UserId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            // ----- Límites operacionales -----
+
+            modelBuilder.Entity<Limits_Value>()
+                .HasIndex(l => l.VariableName)
+                .IsUnique();
+
+            // Único solo entre las que tienen clave (EF filtra los null del índice).
+            modelBuilder.Entity<Limits_Value>()
+                .HasIndex(l => l.VariableKey)
+                .IsUnique();
+
+            modelBuilder.Entity<Limits_Value>().Property(l => l.DateRegistered).HasConversion(utc);
+
+            // Variables de la vista Fisicoquímica, con los límites que el front traía fijos. Son
+            // los valores iniciales: después se editan desde la app y la migración no los pisa.
+            var limitsDate = new DateTime(2026, 12, 16, 12, 0, 0, DateTimeKind.Utc);
+            modelBuilder.Entity<Limits_Value>().HasData(
+                new Limits_Value { Id = 1, VariableKey = "temperatureC", VariableName = "Temperatura", MinValue = -35m, MaxValue = 35m, DateRegistered = limitsDate },
+                new Limits_Value { Id = 2, VariableKey = "h2S", VariableName = "H2S", MinValue = 0m, MaxValue = 0.5m, DateRegistered = limitsDate },
+                new Limits_Value { Id = 3, VariableKey = "ph", VariableName = "pH", MinValue = 5m, MaxValue = 7.5m, DateRegistered = limitsDate },
+                new Limits_Value { Id = 4, VariableKey = "conductivity", VariableName = "Conductividad", MinValue = 0m, MaxValue = 5000m, DateRegistered = limitsDate },
+                new Limits_Value { Id = 5, VariableKey = "alkalinity", VariableName = "Alcalinidad", MinValue = 0m, MaxValue = 500m, DateRegistered = limitsDate },
+                new Limits_Value { Id = 6, VariableKey = "calcium", VariableName = "Calcio", MinValue = 0m, MaxValue = 150m, DateRegistered = limitsDate });
         }
     }
 }
