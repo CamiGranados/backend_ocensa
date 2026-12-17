@@ -35,4 +35,6 @@ public class ThpsReviewRecordDto
     public decimal? BpaPlanct { get; set; }
     public decimal? BhtPlanct { get; set; }
     public decimal? BAntPlanct { get; set; }
+    // Punto de muestreo (DO / DC). Vacío en los registros que no lo traían.
+    public string SamplingPoint { get; set; } = string.Empty;
 }

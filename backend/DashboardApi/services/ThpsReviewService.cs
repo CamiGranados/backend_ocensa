@@ -109,7 +109,8 @@ public class ThpsReviewService : IThpsReviewService
                 BsrPlanct = m.BSR_planct,
                 BpaPlanct = m.BPA_planct,
                 BhtPlanct = m.BHT_planct,
-                BAntPlanct = m.BAnT_planct
+                BAntPlanct = m.BAnT_planct,
+                SamplingPoint = m.Sampling_Point
             })
             .ToListAsync(cancellationToken);
 
