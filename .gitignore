@@ -53,3 +53,6 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Config de producción con credenciales
+appsettings.Production.json

@@ -1,5 +1,7 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using DashboardApi.DTOs;
+using DashboardApi.Models;
 using DashboardApi.Services;
 
 // Gestión de usuarios de la plataforma. No hay borrado físico: PATCH {id}/status los desactiva.
@@ -11,10 +13,10 @@ using DashboardApi.Services;
 //   404 → ProblemDetails.
 //   503 → ProblemDetails (reenvío de invitación: el servidor de correo falló).
 //
-// TODO(auth): cuando exista autenticación, restringir todo el controlador a administradores
-// (incluye resend-invitation): [Authorize(Roles = RoleNames.Admin)]  (RoleNames en DashboardApi.Models)
+// Solo administradores (listado incluido): 401 sin sesión, 403 con otro rol.
 [ApiController]
 [Route("api/[controller]")]
+[Authorize(Roles = RoleNames.Admin)]
 public class UsersController : ControllerBase
 {
     private readonly IUserService _userService;

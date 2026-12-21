@@ -20,7 +20,7 @@ public class UserResponseDto
     // false = todavía no definió su contraseña (invitación pendiente). Nunca se expone el hash.
     public bool HasPassword { get; set; }
 
-    // null = nunca ha iniciado sesión (hoy siempre, hasta que exista el login).
+    // null = nunca ha iniciado sesión.
     public DateTime? LastAccessAt { get; set; }
 
     public DateTime CreatedAt { get; set; }

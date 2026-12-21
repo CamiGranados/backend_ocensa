@@ -1,0 +1,11 @@
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\bin\Debug\net8.0\.msCoverageSourceRootsMapping_DashboardApi.Tests
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\bin\Debug\net8.0\CoverletSourceRootsMapping_DashboardApi.Tests
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\obj\Debug\net8.0\DashboardApi.Tests.csproj.AssemblyReference.cache
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\obj\Debug\net8.0\DashboardApi.Tests.GeneratedMSBuildEditorConfig.editorconfig
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\obj\Debug\net8.0\DashboardApi.Tests.AssemblyInfoInputs.cache
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\obj\Debug\net8.0\DashboardApi.Tests.AssemblyInfo.cs
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\obj\Debug\net8.0\DashboardApi.Tests.csproj.CoreCompileInputs.cache
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\obj\Debug\net8.0\DashboardApi.Tests.sourcelink.json
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\obj\Debug\net8.0\DashboardApi.Tests.dll
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\obj\Debug\net8.0\refint\DashboardApi.Tests.dll
+D:\IA_OCENSA\backend_ocensa\backend\DashboardApi.Tests\obj\Debug\net8.0\DashboardApi.Tests.pdb

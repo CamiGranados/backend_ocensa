@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using DashboardApi.Services;
@@ -8,8 +9,12 @@ using System.Globalization;
 
 namespace DashboardApi.Controllers
 {
+    // Carga de los Excel de seguimiento. Solo Admin y Operador (403 para Solo lectura).
+    //   POST procesar   → "Datos nuevos": inserta lo que trae el archivo.
+    //   POST actualizar → "Actualización de datos": corrige días que ya están en la BD.
     [ApiController]
     [Route("api/[controller]")]
+    [Authorize(Roles = RoleNames.GestionDatos)]
     public class LoadFileController : ControllerBase
     {
         // Misma cultura que usa el validador (coma decimal colombiana).
@@ -39,100 +44,10 @@ namespace DashboardApi.Controllers
 
             try
             {
-                var errores = new List<ErrorArchivoDto>();
-                var resumenes = new List<ArchivoResumenDto>();
-                var columnasUnion = new List<string>();
-                var filasCombinadas = new List<Dictionary<string, string>>();
-
-                foreach (var archivo in archivos)
-                {
-                    if (archivo.Length == 0)
-                    {
-                        errores.Add(new ErrorArchivoDto { Archivo = archivo.FileName, Motivo = "El archivo está vacío." });
-                        continue;
-                    }
-
-                    var extension = Path.GetExtension(archivo.FileName).ToLowerInvariant();
-                    if (extension != ".xlsx")
-                    {
-                        errores.Add(new ErrorArchivoDto { Archivo = archivo.FileName, Motivo = "El archivo debe ser un Excel (.xlsx)." });
-                        continue;
-                    }
-
-                    List<string> encabezados;
-                    List<Dictionary<string, string>> filas;
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    try
-                    {
-                        using var stream = archivo.OpenReadStream();
-                        (encabezados, filas) = _fileReaderService.LeerExcel(stream);
-                        Console.WriteLine($"LeerExcel: {sw.ElapsedMilliseconds} ms");
-                    }
-                    catch (Exception ex)
-                    {
-                        errores.Add(new ErrorArchivoDto { Archivo = archivo.FileName, Motivo = $"No se pudo leer el archivo: {ex.Message}" });
-                        continue;
-                    }
-                    sw.Restart();
-                    var resultado = _validadorService.Validar(encabezados, filas);
-                    Console.WriteLine($"Validar: {sw.ElapsedMilliseconds} ms");
-
-                    if (resultado.ColumnasFaltantes.Any())
-                    {
-                        foreach (var columna in resultado.ColumnasFaltantes)
-                        {
-                            errores.Add(new ErrorArchivoDto { Archivo = archivo.FileName, Columna = columna, Motivo = "Columna obligatoria faltante." });
-                        }
-                        continue;
-                    }
-
-                    if (!resultado.Valido)
-                    {
-                        foreach (var error in resultado.Errores)
-                        {
-                            errores.Add(new ErrorArchivoDto
-                            {
-                                Archivo = archivo.FileName,
-                                Fila = error.Fila,
-                                Columna = error.Columna,
-                                Motivo = error.Motivo,
-                                ValorEncontrado = error.ValorEncontrado,
-                            });
-                        }
-                        continue;
-                    }
-
-                    resumenes.Add(new ArchivoResumenDto
-                    {
-                        NombreArchivo = archivo.FileName,
-                        Filas = filas.Count,
-                        FilasOmitidas = resultado.FilasOmitidas,
-                    });
-                    foreach (var columna in resultado.ColumnasFinales)
-                    {
-                        if (!columnasUnion.Contains(columna)) columnasUnion.Add(columna);
-                    }
-
-                    foreach (var fila in resultado.FilasValidas)
-                    {
-                        fila["archivoOrigen"] = archivo.FileName;
-                        filasCombinadas.Add(fila);
-                    }
-                }
-
+                var (errores, filasCombinadas) = LeerYValidar(archivos);
                 if (errores.Any())
                 {
-                    return UnprocessableEntity(new ProcesarArchivosResultadoDto
-                    {
-                        Exito = false,
-                        Mensaje = $"Se encontraron {errores.Count} error(es) de validación. Corrija los archivos e inténtelo de nuevo.",
-                        Errores = errores,
-                    });
-                }
-
-                if (!columnasUnion.Contains("archivoOrigen"))
-                {
-                    columnasUnion.Add("archivoOrigen");
+                    return ErroresDeValidacion(errores);
                 }
 
                 // ═══════════════════════════════════════════════════════
@@ -229,12 +144,7 @@ namespace DashboardApi.Controllers
                     }
                     conteo.Nuevas++;
 
-                    var tankCode = fila.GetValueOrDefault("Tanque") ?? string.Empty;
-
-                    var origen = fila.GetValueOrDefault("Origen");
-                    var nombreCompania = string.IsNullOrWhiteSpace(origen) ? "Sin origen" : origen.Trim();
-
-                    var validDate = DateTime.TryParse(fila.GetValueOrDefault("Fecha_Análisis"), CulturaDatos, DateTimeStyles.None, out var fecha);
+                    var (nombreCompania, tankCode, fecha, validDate) = LeerClaveDia(fila);
                     if (validDate)
                     {
                         years.Add(fecha.Year);
@@ -260,106 +170,34 @@ namespace DashboardApi.Controllers
                         tanques[tankCode] = tankId;
                     }
 
-                    decimal? Dec(string columna) =>
-                        decimal.TryParse(fila.GetValueOrDefault(columna), NumberStyles.Any, CulturaDatos, out var numero) ? numero : null;
-
-                    DateTime? Fec(string columna) =>
-                        DateTime.TryParse(fila.GetValueOrDefault(columna), CulturaDatos, DateTimeStyles.None, out var valorFecha) ? valorFecha : null;
-
-                    string Str(string columna) => fila.GetValueOrDefault(columna) ?? string.Empty;
+                    decimal? Dec(string columna) => LeerDecimal(fila, columna);
+                    string Str(string columna) => LeerTexto(fila, columna);
 
                     // ── Operación diaria (una por empresa + tanque + fecha) ───────
                     var operationKey = (companyId, tankId, fecha);
+                    var operacionFila = LeerOperacion(fila);
                     if (!operations.TryGetValue(operationKey, out var operation))
                     {
-                        operations[operationKey] = new TankDailyOperation
-                        {
-                            CompanyId = companyId,
-                            TankId = tankId,
-                            Date = fecha,
-                            Station = Str("Estacion").Trim(),
-                            Injection_date = Fec("Fecha_Inyección"),
-                            Last_Biocida_Injection = Dec("Última inyección Biocida (ppm)"),
-                            Scheduled_Dose = Dec("Dosis Programada (ppm)"),
-                            Actual_Injected_Dose = Dec("Dosis Real Inyectada (ppm)"),
-                            Programmed_volume = Dec("Volumen Programado (Gls)"),
-                            Real_Volume = Dec("Volumen Real Inyectado (Gls)"),
-                            GSV_bls = Dec("GSV (bls)"),
-                            API = Dec("API a 60°"),
-                            Estimated_FWV = Dec("FWV Estimado (bls)"),
-                            Reported_FWV = Dec("FWV Reportado (bls)"),
-                            Calculated_FWV = Dec("FWV Calculado (bls)"),
-                            Increased_FWV = Dec("FWV Incrementada"),
-                        };
+                        operacionFila.CompanyId = companyId;
+                        operacionFila.TankId = tankId;
+                        operacionFila.Date = fecha;
+                        operations[operationKey] = operacionFila;
                     }
                     else
                     {
                         // Otra fila de la misma fecha: completar solo los campos que aún estén vacíos.
-                        if (string.IsNullOrEmpty(operation.Station)) operation.Station = Str("Estacion").Trim();
-                        operation.Injection_date ??= Fec("Fecha_Inyección");
-                        operation.Last_Biocida_Injection ??= Dec("Última inyección Biocida (ppm)");
-                        operation.Scheduled_Dose ??= Dec("Dosis Programada (ppm)");
-                        operation.Actual_Injected_Dose ??= Dec("Dosis Real Inyectada (ppm)");
-                        operation.Programmed_volume ??= Dec("Volumen Programado (Gls)");
-                        operation.Real_Volume ??= Dec("Volumen Real Inyectado (Gls)");
-                        operation.GSV_bls ??= Dec("GSV (bls)");
-                        operation.API ??= Dec("API a 60°");
-                        operation.Estimated_FWV ??= Dec("FWV Estimado (bls)");
-                        operation.Reported_FWV ??= Dec("FWV Reportado (bls)");
-                        operation.Calculated_FWV ??= Dec("FWV Calculado (bls)");
-                        operation.Increased_FWV ??= Dec("FWV Incrementada");
+                        CompletarVacios(operation, operacionFila);
                     }
 
-                    // ── Valores microbiológicos por punto de muestreo ─────────────
-                    var samplingPoint = Str("Facilidad").Trim();
-                    var standardSampling = Str("Tipo_Muestreo");
-                    var bsrPlanct = Dec("BSR (bact/ml)");
-                    var bpaPlanct = Dec("BPA (bact/ml)");
-                    var bhtPlanct = Dec("BHT (bact/ml)");
-                    var bantPlanct = Dec("BAnT (bact/ml)");
-                    var biocidaPercent = Dec("Residual Biocida (%)");
-                    var thpsPercent = Dec("Residual THPS (%)");
-                    var residualThps = Dec("Residual THPS (ppm)");
+                    // ── Valores microbiológicos por punto de muestreo + fisicoquímicos ──
+                    var measurement = LeerMedicion(fila);
+                    var physicalChemistry = LeerFisicoquimico(fila);
+                    var hasPhysicalChemistryData = TieneDatos(physicalChemistry);
 
-                    var physicalChemistry = new PhysicalChemistry
+                    if (TieneDatos(measurement) || hasPhysicalChemistryData)
                     {
-                        Temperature_C = Dec("Temperatura (°C)"),
-                        H2S_mgL = Dec("Sulfuros (mg/L)"),
-                        pH = Dec("pH"),
-                        Conductivity_uScm = Dec("Conductividad (µS/cm)"),
-                        Alkalinity_mgL = Dec("Alcalinidad (CaCO3)"),
-                        calcium_mgL = Dec("Calcio Total (mg/L)"),
-                        BSW_percent = Dec("BSW (%)"),
-                        General_Corrosion_Rate_ppm = Dec("Vel_Corrosión_Generalizada"),
-                        Maximum_Sting_Speed_ppm = Dec("Vel_Picadura_Máxima"),
-                        electrochemical_corrosion_rate = Dec("Vel_Corrosión_Electroquímica"),
-                    };
-
-                    var hasPhysicalChemistryData =
-                        physicalChemistry.Temperature_C != null || physicalChemistry.H2S_mgL != null || physicalChemistry.pH != null ||
-                        physicalChemistry.Conductivity_uScm != null || physicalChemistry.Alkalinity_mgL != null || physicalChemistry.calcium_mgL != null ||
-                        physicalChemistry.BSW_percent != null || physicalChemistry.General_Corrosion_Rate_ppm != null || physicalChemistry.Maximum_Sting_Speed_ppm != null ||
-                        physicalChemistry.electrochemical_corrosion_rate != null;
-
-                    var hasMeasurementData =
-                        samplingPoint.Length > 0 || standardSampling.Length > 0 ||
-                        bsrPlanct != null || bpaPlanct != null || bhtPlanct != null || bantPlanct != null ||
-                        biocidaPercent != null || thpsPercent != null || residualThps != null;
-
-                    if (hasMeasurementData || hasPhysicalChemistryData)
-                    {
-                        rowMeasurements.Add((operationKey, samplingPoint, new Measurement
-                        {
-                            Sampling_Point = samplingPoint,
-                            Standard_Sampling_Type = standardSampling,
-                            BSR_planct = bsrPlanct,
-                            BPA_planct = bpaPlanct,
-                            BHT_planct = bhtPlanct,
-                            BAnT_planct = bantPlanct,
-                            Biocida_percent = biocidaPercent,
-                            THPS_percent = thpsPercent,
-                            Residual_THPS = residualThps,
-                        }, hasPhysicalChemistryData ? physicalChemistry : null));
+                        rowMeasurements.Add((operationKey, measurement.Sampling_Point, measurement,
+                            hasPhysicalChemistryData ? physicalChemistry : null));
                     }
                     filasInsertadas++;
 
@@ -443,15 +281,7 @@ namespace DashboardApi.Controllers
                     else
                     {
                         // Ya hay una medición para este punto de muestreo: completar los huecos (gana la primera fila).
-                        existing.BSR_planct ??= measurement.BSR_planct;
-                        existing.BPA_planct ??= measurement.BPA_planct;
-                        existing.BHT_planct ??= measurement.BHT_planct;
-                        existing.BAnT_planct ??= measurement.BAnT_planct;
-                        existing.Biocida_percent ??= measurement.Biocida_percent;
-                        existing.THPS_percent ??= measurement.THPS_percent;
-                        existing.Residual_THPS ??= measurement.Residual_THPS;
-                        if (string.IsNullOrEmpty(existing.Standard_Sampling_Type))
-                            existing.Standard_Sampling_Type = measurement.Standard_Sampling_Type;
+                        CompletarVacios(existing, measurement);
                     }
 
                     if (physicalChemistry is not null)
@@ -546,6 +376,462 @@ namespace DashboardApi.Controllers
             {
                 return StatusCode(500, new { mensaje = "Error al procesar los archivos.", detalle = ex.Message });
             }
+        }
+
+        // POST api/LoadFile/actualizar  ("Actualización de datos" en el front)
+        // Corrige días que ya están en la BD con un Excel de la misma plantilla (misma validación
+        // que "procesar"):
+        //   - Cada fila se ubica por Origen + Tanque + Fecha_Análisis (el día) y, dentro del día,
+        //     por Facilidad (punto de muestreo).
+        //   - Las celdas con valor reemplazan lo guardado; las vacías no borran nada.
+        //   - Si algún día del archivo no existe en la BD no se guarda nada: 422 con la lista de
+        //     días (esos se cargan por "procesar").
+        //   - En un día que sí existe, un punto de muestreo o un fisicoquímico que falte se agrega.
+        //   - Metas (TankTargetPeriods) y perfil del tanque (capacidad, fluido) no se tocan.
+        // Todo se guarda en una sola transacción.
+        [HttpPost("actualizar")]
+        public async Task<IActionResult> Actualizar(List<IFormFile> archivos, CancellationToken cancellationToken)
+        {
+            if (archivos == null || archivos.Count == 0)
+            {
+                return BadRequest(new { mensaje = "No se recibió ningún archivo." });
+            }
+
+            try
+            {
+                var (errores, filas) = LeerYValidar(archivos);
+                if (errores.Any())
+                {
+                    return ErroresDeValidacion(errores);
+                }
+
+                // 1. Agrupar el archivo por día y punto de muestreo con las mismas reglas de la
+                //    carga: filas idénticas se ignoran; la primera fila gana y las siguientes
+                //    completan lo que siga vacío.
+                var dias = new Dictionary<(string Compania, string Tanque, DateTime Fecha), DiaArchivo>();
+                var huellasVistas = new HashSet<string>();
+                var filasDuplicadas = 0;
+
+                foreach (var fila in filas)
+                {
+                    if (!huellasVistas.Add(RowFingerprint.Key(RowFingerprint.Compute(fila))))
+                    {
+                        filasDuplicadas++;
+                        continue;
+                    }
+
+                    var (compania, tanque, fecha, _) = LeerClaveDia(fila);
+                    var operacion = LeerOperacion(fila);
+                    if (!dias.TryGetValue((compania, tanque, fecha), out var dia))
+                    {
+                        dias[(compania, tanque, fecha)] = dia =
+                            new DiaArchivo(fila.GetValueOrDefault("archivoOrigen") ?? "(desconocido)", operacion);
+                    }
+                    else
+                    {
+                        CompletarVacios(dia.Operacion, operacion);
+                    }
+
+                    var medicion = LeerMedicion(fila);
+                    var fisicoquimico = LeerFisicoquimico(fila);
+                    var tieneFisicoquimico = TieneDatos(fisicoquimico);
+                    if (!TieneDatos(medicion) && !tieneFisicoquimico) continue;
+
+                    if (!dia.Puntos.TryGetValue(medicion.Sampling_Point, out var punto))
+                        dia.Puntos[medicion.Sampling_Point] = punto = new PuntoArchivo(medicion);
+                    else
+                        CompletarVacios(punto.Medicion, medicion);
+
+                    if (tieneFisicoquimico) punto.Fisicoquimicos.Add(fisicoquimico);
+                }
+
+                if (dias.Count == 0)
+                {
+                    return UnprocessableEntity(new ProcesarArchivosResultadoDto
+                    {
+                        Exito = false,
+                        Mensaje = "El archivo no trae filas para actualizar.",
+                    });
+                }
+
+                // 2. Traer de la BD los días del archivo con sus mediciones y fisicoquímicos.
+                var companias = await _db.Companies.AsNoTracking().ToDictionaryAsync(c => c.Name, c => c.Id, cancellationToken);
+                var tanques = await _db.Tanks.AsNoTracking().ToDictionaryAsync(t => t.Name, t => t.Id, cancellationToken);
+
+                var tankIds = dias.Keys
+                    .Where(k => tanques.ContainsKey(k.Tanque))
+                    .Select(k => tanques[k.Tanque])
+                    .Distinct()
+                    .ToList();
+                var desde = dias.Keys.Min(k => k.Fecha);
+                var hasta = dias.Keys.Max(k => k.Fecha);
+
+                var operacionesBd = (await _db.TankDailyOperations
+                        .Include(o => o.Measurements)
+                        .Where(o => tankIds.Contains(o.TankId) && o.Date >= desde && o.Date <= hasta)
+                        .ToListAsync(cancellationToken))
+                    .ToDictionary(o => (o.CompanyId, o.TankId, o.Date));
+
+                // Mismo filtro que las operaciones; en orden de carga para emparejarlos por posición.
+                var fisicoquimicosBd = (await _db.PhysicalChemistries
+                        .Where(p => tankIds.Contains(p.Measurement!.Operation!.TankId)
+                                    && p.Measurement.Operation.Date >= desde
+                                    && p.Measurement.Operation.Date <= hasta)
+                        .OrderBy(p => p.Id)
+                        .ToListAsync(cancellationToken))
+                    .ToLookup(p => p.MeasurementId);
+
+                TankDailyOperation? Buscar((string Compania, string Tanque, DateTime Fecha) clave) =>
+                    companias.TryGetValue(clave.Compania, out var companyId)
+                    && tanques.TryGetValue(clave.Tanque, out var tankId)
+                    && operacionesBd.TryGetValue((companyId, tankId, clave.Fecha), out var encontrada)
+                        ? encontrada
+                        : null;
+
+                var faltantes = dias.Where(d => Buscar(d.Key) is null).ToList();
+                if (faltantes.Any())
+                {
+                    return UnprocessableEntity(new ProcesarArchivosResultadoDto
+                    {
+                        Exito = false,
+                        Mensaje = $"{faltantes.Count} día(s) del archivo no existen en la base de datos y no se actualizó nada. " +
+                                  "Cárguelos como datos nuevos o revise Origen, Tanque y Fecha_Análisis.",
+                        Errores = faltantes.Select(d => new ErrorArchivoDto
+                        {
+                            Archivo = d.Value.Archivo,
+                            Columna = "Fecha_Análisis",
+                            Motivo = "No hay datos cargados para este origen, tanque y fecha.",
+                            ValorEncontrado = $"{d.Key.Compania} / {d.Key.Tanque} / {d.Key.Fecha.ToString("dd/MM/yyyy", CulturaDatos)}",
+                        }).ToList(),
+                    });
+                }
+
+                // 3. Aplicar el archivo sobre lo guardado.
+                foreach (var (clave, dia) in dias)
+                {
+                    var operacion = Buscar(clave)!;
+                    AplicarValores(operacion, dia.Operacion);
+
+                    foreach (var punto in dia.Puntos.Values)
+                    {
+                        // Sin distinguir mayúsculas, igual que el índice único de la BD.
+                        var medicion = operacion.Measurements.FirstOrDefault(m =>
+                            string.Equals(m.Sampling_Point, punto.Medicion.Sampling_Point, StringComparison.OrdinalIgnoreCase));
+                        if (medicion is null)
+                        {
+                            // Punto de muestreo que no se había cargado para este día.
+                            medicion = punto.Medicion;
+                            operacion.Measurements.Add(medicion);
+                        }
+                        else
+                        {
+                            AplicarValores(medicion, punto.Medicion);
+                        }
+
+                        // Un mismo punto y día puede tener varios fisicoquímicos (varias filas en el
+                        // Excel): el k-ésimo del archivo corrige el k-ésimo guardado; los que
+                        // sobren se agregan.
+                        var actuales = fisicoquimicosBd[medicion.Id].ToList();
+                        for (var i = 0; i < punto.Fisicoquimicos.Count; i++)
+                        {
+                            if (i < actuales.Count)
+                            {
+                                AplicarValores(actuales[i], punto.Fisicoquimicos[i]);
+                            }
+                            else
+                            {
+                                punto.Fisicoquimicos[i].Measurement = medicion;
+                                _db.PhysicalChemistries.Add(punto.Fisicoquimicos[i]);
+                            }
+                        }
+                    }
+                }
+
+                // 4. Guardar. EF solo marca como modificado el registro en el que algo cambió.
+                _db.ChangeTracker.DetectChanges();
+                var cambios = _db.ChangeTracker.Entries().ToList();
+                var modificados = cambios.Count(e => e.State == EntityState.Modified);
+                var agregados = cambios.Count(e => e.State == EntityState.Added);
+                await _db.SaveChangesAsync(cancellationToken);
+
+                return Ok(new
+                {
+                    exito = true,
+                    mensaje = modificados + agregados == 0
+                        ? "El archivo no trae cambios: los datos ya coincidían con la base de datos."
+                        : $"Actualización completada: {modificados} registro(s) modificado(s) y {agregados} agregado(s).",
+                    totalFilas = filas.Count,
+                    diasRevisados = dias.Count,
+                    registrosModificados = modificados,
+                    registrosAgregados = agregados,
+                    filasDuplicadas,
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { mensaje = "Error al actualizar los datos.", detalle = ex.Message });
+            }
+        }
+
+        // Lee y valida todos los Excel. Si algún archivo trae errores no se guarda nada (el
+        // llamador responde 422 con la lista completa). Cada fila válida queda marcada con su
+        // archivo en "archivoOrigen".
+        private (List<ErrorArchivoDto> Errores, List<Dictionary<string, string>> Filas) LeerYValidar(List<IFormFile> archivos)
+        {
+            var errores = new List<ErrorArchivoDto>();
+            var filasCombinadas = new List<Dictionary<string, string>>();
+
+            foreach (var archivo in archivos)
+            {
+                if (archivo.Length == 0)
+                {
+                    errores.Add(new ErrorArchivoDto { Archivo = archivo.FileName, Motivo = "El archivo está vacío." });
+                    continue;
+                }
+
+                var extension = Path.GetExtension(archivo.FileName).ToLowerInvariant();
+                if (extension != ".xlsx")
+                {
+                    errores.Add(new ErrorArchivoDto { Archivo = archivo.FileName, Motivo = "El archivo debe ser un Excel (.xlsx)." });
+                    continue;
+                }
+
+                List<string> encabezados;
+                List<Dictionary<string, string>> filas;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    using var stream = archivo.OpenReadStream();
+                    (encabezados, filas) = _fileReaderService.LeerExcel(stream);
+                    Console.WriteLine($"LeerExcel: {sw.ElapsedMilliseconds} ms");
+                }
+                catch (Exception ex)
+                {
+                    errores.Add(new ErrorArchivoDto { Archivo = archivo.FileName, Motivo = $"No se pudo leer el archivo: {ex.Message}" });
+                    continue;
+                }
+                sw.Restart();
+                var resultado = _validadorService.Validar(encabezados, filas);
+                Console.WriteLine($"Validar: {sw.ElapsedMilliseconds} ms");
+
+                if (resultado.ColumnasFaltantes.Any())
+                {
+                    foreach (var columna in resultado.ColumnasFaltantes)
+                    {
+                        errores.Add(new ErrorArchivoDto { Archivo = archivo.FileName, Columna = columna, Motivo = "Columna obligatoria faltante." });
+                    }
+                    continue;
+                }
+
+                if (!resultado.Valido)
+                {
+                    foreach (var error in resultado.Errores)
+                    {
+                        errores.Add(new ErrorArchivoDto
+                        {
+                            Archivo = archivo.FileName,
+                            Fila = error.Fila,
+                            Columna = error.Columna,
+                            Motivo = error.Motivo,
+                            ValorEncontrado = error.ValorEncontrado,
+                        });
+                    }
+                    continue;
+                }
+
+                foreach (var fila in resultado.FilasValidas)
+                {
+                    fila["archivoOrigen"] = archivo.FileName;
+                    filasCombinadas.Add(fila);
+                }
+            }
+
+            return (errores, filasCombinadas);
+        }
+
+        private UnprocessableEntityObjectResult ErroresDeValidacion(List<ErrorArchivoDto> errores) =>
+            UnprocessableEntity(new ProcesarArchivosResultadoDto
+            {
+                Exito = false,
+                Mensaje = $"Se encontraron {errores.Count} error(es) de validación. Corrija los archivos e inténtelo de nuevo.",
+                Errores = errores,
+            });
+
+        // ═══════════════════════════════════════════════════════
+        // Lectura de una fila ya validada. La comparten "procesar" y "actualizar": el mapeo
+        // columna del Excel → campo de la BD vive solo aquí.
+        // ═══════════════════════════════════════════════════════
+
+        private static decimal? LeerDecimal(Dictionary<string, string> fila, string columna) =>
+            decimal.TryParse(fila.GetValueOrDefault(columna), NumberStyles.Any, CulturaDatos, out var numero) ? numero : null;
+
+        private static DateTime? LeerFecha(Dictionary<string, string> fila, string columna) =>
+            DateTime.TryParse(fila.GetValueOrDefault(columna), CulturaDatos, DateTimeStyles.None, out var valor) ? valor : null;
+
+        private static string LeerTexto(Dictionary<string, string> fila, string columna) =>
+            fila.GetValueOrDefault(columna) ?? string.Empty;
+
+        // Clave natural del día: Origen (empresa) + Tanque + Fecha_Análisis.
+        private static (string Compania, string Tanque, DateTime Fecha, bool FechaValida) LeerClaveDia(Dictionary<string, string> fila)
+        {
+            var origen = fila.GetValueOrDefault("Origen");
+            var compania = string.IsNullOrWhiteSpace(origen) ? "Sin origen" : origen.Trim();
+            var tanque = fila.GetValueOrDefault("Tanque") ?? string.Empty;
+            var fechaValida = DateTime.TryParse(fila.GetValueOrDefault("Fecha_Análisis"), CulturaDatos, DateTimeStyles.None, out var fecha);
+            return (compania, tanque, fecha, fechaValida);
+        }
+
+        // Datos operativos del día, sin CompanyId/TankId/Date (los pone quien la usa).
+        private static TankDailyOperation LeerOperacion(Dictionary<string, string> fila) => new()
+        {
+            Station = LeerTexto(fila, "Estacion").Trim(),
+            Injection_date = LeerFecha(fila, "Fecha_Inyección"),
+            Last_Biocida_Injection = LeerDecimal(fila, "Última inyección Biocida (ppm)"),
+            Scheduled_Dose = LeerDecimal(fila, "Dosis Programada (ppm)"),
+            Actual_Injected_Dose = LeerDecimal(fila, "Dosis Real Inyectada (ppm)"),
+            Programmed_volume = LeerDecimal(fila, "Volumen Programado (Gls)"),
+            Real_Volume = LeerDecimal(fila, "Volumen Real Inyectado (Gls)"),
+            GSV_bls = LeerDecimal(fila, "GSV (bls)"),
+            API = LeerDecimal(fila, "API a 60°"),
+            Estimated_FWV = LeerDecimal(fila, "FWV Estimado (bls)"),
+            Reported_FWV = LeerDecimal(fila, "FWV Reportado (bls)"),
+            Calculated_FWV = LeerDecimal(fila, "FWV Calculado (bls)"),
+            Increased_FWV = LeerDecimal(fila, "FWV Incrementada"),
+        };
+
+        // Valores microbiológicos de un punto de muestreo, sin OperationId.
+        private static Measurement LeerMedicion(Dictionary<string, string> fila) => new()
+        {
+            Sampling_Point = LeerTexto(fila, "Facilidad").Trim(),
+            Standard_Sampling_Type = LeerTexto(fila, "Tipo_Muestreo"),
+            BSR_planct = LeerDecimal(fila, "BSR (bact/ml)"),
+            BPA_planct = LeerDecimal(fila, "BPA (bact/ml)"),
+            BHT_planct = LeerDecimal(fila, "BHT (bact/ml)"),
+            BAnT_planct = LeerDecimal(fila, "BAnT (bact/ml)"),
+            Biocida_percent = LeerDecimal(fila, "Residual Biocida (%)"),
+            THPS_percent = LeerDecimal(fila, "Residual THPS (%)"),
+            Residual_THPS = LeerDecimal(fila, "Residual THPS (ppm)"),
+        };
+
+        // Fisicoquímico de la fila, sin MeasurementId.
+        private static PhysicalChemistry LeerFisicoquimico(Dictionary<string, string> fila) => new()
+        {
+            Temperature_C = LeerDecimal(fila, "Temperatura (°C)"),
+            H2S_mgL = LeerDecimal(fila, "Sulfuros (mg/L)"),
+            pH = LeerDecimal(fila, "pH"),
+            Conductivity_uScm = LeerDecimal(fila, "Conductividad (µS/cm)"),
+            Alkalinity_mgL = LeerDecimal(fila, "Alcalinidad (CaCO3)"),
+            calcium_mgL = LeerDecimal(fila, "Calcio Total (mg/L)"),
+            BSW_percent = LeerDecimal(fila, "BSW (%)"),
+            General_Corrosion_Rate_ppm = LeerDecimal(fila, "Vel_Corrosión_Generalizada"),
+            Maximum_Sting_Speed_ppm = LeerDecimal(fila, "Vel_Picadura_Máxima"),
+            electrochemical_corrosion_rate = LeerDecimal(fila, "Vel_Corrosión_Electroquímica"),
+        };
+
+        private static bool TieneDatos(Measurement m) =>
+            m.Sampling_Point.Length > 0 || m.Standard_Sampling_Type.Length > 0 ||
+            m.BSR_planct != null || m.BPA_planct != null || m.BHT_planct != null || m.BAnT_planct != null ||
+            m.Biocida_percent != null || m.THPS_percent != null || m.Residual_THPS != null;
+
+        private static bool TieneDatos(PhysicalChemistry p) =>
+            p.Temperature_C != null || p.H2S_mgL != null || p.pH != null ||
+            p.Conductivity_uScm != null || p.Alkalinity_mgL != null || p.calcium_mgL != null ||
+            p.BSW_percent != null || p.General_Corrosion_Rate_ppm != null || p.Maximum_Sting_Speed_ppm != null ||
+            p.electrochemical_corrosion_rate != null;
+
+        // Otra fila del mismo día / punto: completa solo lo que siga vacío (gana la primera fila).
+        private static void CompletarVacios(TankDailyOperation destino, TankDailyOperation origen)
+        {
+            if (string.IsNullOrEmpty(destino.Station)) destino.Station = origen.Station;
+            destino.Injection_date ??= origen.Injection_date;
+            destino.Last_Biocida_Injection ??= origen.Last_Biocida_Injection;
+            destino.Scheduled_Dose ??= origen.Scheduled_Dose;
+            destino.Actual_Injected_Dose ??= origen.Actual_Injected_Dose;
+            destino.Programmed_volume ??= origen.Programmed_volume;
+            destino.Real_Volume ??= origen.Real_Volume;
+            destino.GSV_bls ??= origen.GSV_bls;
+            destino.API ??= origen.API;
+            destino.Estimated_FWV ??= origen.Estimated_FWV;
+            destino.Reported_FWV ??= origen.Reported_FWV;
+            destino.Calculated_FWV ??= origen.Calculated_FWV;
+            destino.Increased_FWV ??= origen.Increased_FWV;
+        }
+
+        private static void CompletarVacios(Measurement destino, Measurement origen)
+        {
+            destino.BSR_planct ??= origen.BSR_planct;
+            destino.BPA_planct ??= origen.BPA_planct;
+            destino.BHT_planct ??= origen.BHT_planct;
+            destino.BAnT_planct ??= origen.BAnT_planct;
+            destino.Biocida_percent ??= origen.Biocida_percent;
+            destino.THPS_percent ??= origen.THPS_percent;
+            destino.Residual_THPS ??= origen.Residual_THPS;
+            if (string.IsNullOrEmpty(destino.Standard_Sampling_Type))
+                destino.Standard_Sampling_Type = origen.Standard_Sampling_Type;
+        }
+
+        // Actualización: cada valor del archivo reemplaza el guardado; una celda vacía no borra nada.
+        private static void AplicarValores(TankDailyOperation destino, TankDailyOperation origen)
+        {
+            if (!string.IsNullOrEmpty(origen.Station)) destino.Station = origen.Station;
+            destino.Injection_date = origen.Injection_date ?? destino.Injection_date;
+            destino.Last_Biocida_Injection = A4Decimales(origen.Last_Biocida_Injection) ?? destino.Last_Biocida_Injection;
+            destino.Scheduled_Dose = A4Decimales(origen.Scheduled_Dose) ?? destino.Scheduled_Dose;
+            destino.Actual_Injected_Dose = A4Decimales(origen.Actual_Injected_Dose) ?? destino.Actual_Injected_Dose;
+            destino.Programmed_volume = A4Decimales(origen.Programmed_volume) ?? destino.Programmed_volume;
+            destino.Real_Volume = A4Decimales(origen.Real_Volume) ?? destino.Real_Volume;
+            destino.GSV_bls = A4Decimales(origen.GSV_bls) ?? destino.GSV_bls;
+            destino.API = A4Decimales(origen.API) ?? destino.API;
+            destino.Estimated_FWV = A4Decimales(origen.Estimated_FWV) ?? destino.Estimated_FWV;
+            destino.Reported_FWV = A4Decimales(origen.Reported_FWV) ?? destino.Reported_FWV;
+            destino.Calculated_FWV = A4Decimales(origen.Calculated_FWV) ?? destino.Calculated_FWV;
+            destino.Increased_FWV = A4Decimales(origen.Increased_FWV) ?? destino.Increased_FWV;
+        }
+
+        private static void AplicarValores(Measurement destino, Measurement origen)
+        {
+            if (!string.IsNullOrEmpty(origen.Standard_Sampling_Type)) destino.Standard_Sampling_Type = origen.Standard_Sampling_Type;
+            destino.BSR_planct = A4Decimales(origen.BSR_planct) ?? destino.BSR_planct;
+            destino.BPA_planct = A4Decimales(origen.BPA_planct) ?? destino.BPA_planct;
+            destino.BHT_planct = A4Decimales(origen.BHT_planct) ?? destino.BHT_planct;
+            destino.BAnT_planct = A4Decimales(origen.BAnT_planct) ?? destino.BAnT_planct;
+            destino.Biocida_percent = A4Decimales(origen.Biocida_percent) ?? destino.Biocida_percent;
+            destino.THPS_percent = A4Decimales(origen.THPS_percent) ?? destino.THPS_percent;
+            destino.Residual_THPS = A4Decimales(origen.Residual_THPS) ?? destino.Residual_THPS;
+        }
+
+        private static void AplicarValores(PhysicalChemistry destino, PhysicalChemistry origen)
+        {
+            destino.Temperature_C = A4Decimales(origen.Temperature_C) ?? destino.Temperature_C;
+            destino.H2S_mgL = A4Decimales(origen.H2S_mgL) ?? destino.H2S_mgL;
+            destino.pH = A4Decimales(origen.pH) ?? destino.pH;
+            destino.Conductivity_uScm = A4Decimales(origen.Conductivity_uScm) ?? destino.Conductivity_uScm;
+            destino.Alkalinity_mgL = A4Decimales(origen.Alkalinity_mgL) ?? destino.Alkalinity_mgL;
+            destino.calcium_mgL = A4Decimales(origen.calcium_mgL) ?? destino.calcium_mgL;
+            destino.BSW_percent = A4Decimales(origen.BSW_percent) ?? destino.BSW_percent;
+            destino.General_Corrosion_Rate_ppm = A4Decimales(origen.General_Corrosion_Rate_ppm) ?? destino.General_Corrosion_Rate_ppm;
+            destino.Maximum_Sting_Speed_ppm = A4Decimales(origen.Maximum_Sting_Speed_ppm) ?? destino.Maximum_Sting_Speed_ppm;
+            destino.electrochemical_corrosion_rate = A4Decimales(origen.electrochemical_corrosion_rate) ?? destino.electrochemical_corrosion_rate;
+        }
+
+        // Escala de decimal(18,4) en la BD. Sin redondear, el ruido de precisión del Excel
+        // (170.09659999999998 vs 170.0966) contaría como un cambio que no existe.
+        private static decimal? A4Decimales(decimal? valor) =>
+            valor.HasValue ? Math.Round(valor.Value, 4, MidpointRounding.AwayFromZero) : null;
+
+        // Lo que trae el archivo de actualización para un día (Origen + Tanque + Fecha_Análisis).
+        private sealed class DiaArchivo(string archivo, TankDailyOperation operacion)
+        {
+            public string Archivo { get; } = archivo;
+            public TankDailyOperation Operacion { get; } = operacion;
+            public Dictionary<string, PuntoArchivo> Puntos { get; } = new(StringComparer.OrdinalIgnoreCase);
+        }
+
+        // Medición de un punto de muestreo y sus fisicoquímicos, en orden de fila.
+        private sealed class PuntoArchivo(Measurement medicion)
+        {
+            public Measurement Medicion { get; } = medicion;
+            public List<PhysicalChemistry> Fisicoquimicos { get; } = new();
         }
 
         // Juego de valores de meta de un tanque para un escenario en una fecha.

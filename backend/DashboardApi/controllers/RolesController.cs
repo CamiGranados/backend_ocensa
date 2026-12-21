@@ -1,12 +1,14 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using DashboardApi.Data;
 using DashboardApi.DTOs;
+using DashboardApi.Models;
 
-// Catálogo de roles (solo lectura) para el select "Rol" del front.
-// TODO(auth): cuando exista autenticación, [Authorize(Roles = RoleNames.Admin)].
+// Catálogo de roles (solo lectura) para el select "Rol" del front. Solo administradores.
 [ApiController]
 [Route("api/[controller]")]
+[Authorize(Roles = RoleNames.Admin)]
 public class RolesController : ControllerBase
 {
     private readonly AppDbContext _context;

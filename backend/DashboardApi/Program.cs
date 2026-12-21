@@ -1,7 +1,14 @@
+using System.Text;
 using System.Threading.RateLimiting;
+using DashboardApi.Config;
 using DashboardApi.Data;
+using DashboardApi.Services;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -9,7 +16,54 @@ var builder = WebApplication.CreateBuilder(args);
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    // Botón "Authorize" de Swagger: pegar el token de POST api/auth/login.
+    var bearer = new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
+    };
+    options.AddSecurityDefinition("Bearer", bearer);
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement { [bearer] = Array.Empty<string>() });
+});
+
+// Sesión con JWT (POST api/auth/login). Jwt:Key viene de user-secrets en local y de la variable
+// de entorno Jwt__Key en el servidor; sin ella la API no arranca.
+builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection("Jwt"));
+var jwt = builder.Configuration.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
+if (Encoding.UTF8.GetByteCount(jwt.Key) < 32)
+{
+    throw new InvalidOperationException(
+        "Falta Jwt:Key (mínimo 32 caracteres). En local: dotnet user-secrets set \"Jwt:Key\" \"<valor>\"; " +
+        "en el servidor: variable de entorno Jwt__Key.");
+}
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        // Claims con su nombre corto ("email", "role"), tal como los escribe LoginService.
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidIssuer = jwt.Issuer,
+            ValidAudience = jwt.Audience,
+            IssuerSigningKey = LoginService.SigningKey(jwt.Key),
+            ClockSkew = TimeSpan.FromMinutes(1),
+            NameClaimType = LoginService.EmailClaim,
+            RoleClaimType = LoginService.RoleClaim
+        };
+    });
+
+// Por defecto todo endpoint exige sesión (cualquier rol, incluido Solo lectura). Los que piden
+// un rol llevan [Authorize(Roles = ...)] (ver RoleNames); los públicos, [AllowAnonymous].
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+});
 
 // CORS
 builder.Services.AddCors(options =>
@@ -42,6 +96,7 @@ builder.Services.AddSingleton<DashboardApi.Services.IEmailTemplateRenderer, Dash
 builder.Services.AddScoped<DashboardApi.Services.IEmailSender, DashboardApi.Services.SmtpEmailSender>();
 builder.Services.AddScoped<DashboardApi.Services.IInvitationService, DashboardApi.Services.InvitationService>();
 builder.Services.AddScoped<IPasswordHasher<DashboardApi.Models.User>, PasswordHasher<DashboardApi.Models.User>>();
+builder.Services.AddScoped<ILoginService, LoginService>();
 
 // Endpoints públicos de AuthController: 10 peticiones por minuto por IP.
 builder.Services.AddRateLimiter(options =>
@@ -70,6 +125,8 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseCors("CorsPolicy");
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseRateLimiter();
 
 app.MapControllers();

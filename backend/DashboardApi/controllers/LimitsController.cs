@@ -1,5 +1,7 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using DashboardApi.DTOs;
+using DashboardApi.Models;
 using DashboardApi.Services;
 
 // Límites operacionales (mínimo y máximo) de las variables. Los consultan la vista "Límites
@@ -10,7 +12,7 @@ using DashboardApi.Services;
 //   409 → ValidationProblemDetails con status 409 y errors.VariableName (variable ya registrada).
 //   404 → ProblemDetails.
 //
-// TODO(auth): cuando exista autenticación, restringir POST y PUT a administradores.
+// GET: cualquier usuario con sesión. POST y PUT: Admin u Operador (403 para Solo lectura).
 [ApiController]
 [Route("api/[controller]")]
 public class LimitsController : ControllerBase
@@ -31,6 +33,7 @@ public class LimitsController : ControllerBase
 
     // POST: api/limits
     [HttpPost]
+    [Authorize(Roles = RoleNames.GestionDatos)]
     public async Task<ActionResult<LimitResponseDto>> CreateLimit(
         [FromBody] LimitRequestDto request,
         CancellationToken cancellationToken)
@@ -44,6 +47,7 @@ public class LimitsController : ControllerBase
 
     // PUT: api/limits/5
     [HttpPut("{id:long}")]
+    [Authorize(Roles = RoleNames.GestionDatos)]
     public async Task<ActionResult<LimitResponseDto>> UpdateLimit(
         long id,
         [FromBody] LimitRequestDto request,

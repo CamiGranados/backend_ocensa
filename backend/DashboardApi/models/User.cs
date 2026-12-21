@@ -41,7 +41,7 @@ namespace DashboardApi.Models
         // null = nunca se ha editado.
         public DateTime? UpdatedAt { get; set; }
 
-        // Último inicio de sesión. Queda en null hasta que exista el login.
+        // Último inicio de sesión (lo actualiza POST api/auth/login).
         public DateTime? LastAccessAt { get; set; }
 
         // Quién creó el registro (auditoría). Queda en null hasta que exista el login.
