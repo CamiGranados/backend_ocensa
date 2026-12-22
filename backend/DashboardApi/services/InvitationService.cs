@@ -1,8 +1,5 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using DashboardApi.Config;
@@ -94,13 +91,13 @@ public class InvitationService : IInvitationService
             .Where(i => i.UserId == userId && i.UsedAt == null && i.ExpiresAt > now)
             .ExecuteUpdateAsync(s => s.SetProperty(i => i.ExpiresAt, now), cancellationToken);
 
-        // 32 bytes aleatorios → Base64Url (43 caracteres, seguros en una URL). En BD va solo el hash.
-        var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        // En BD va solo el hash.
+        var token = SecureToken.Generate();
 
         _context.UserInvitations.Add(new UserInvitation
         {
             UserId = userId,
-            TokenHash = Convert.ToHexString(HashToken(token)),
+            TokenHash = SecureToken.HashHex(token),
             ExpiresAt = now.AddHours(_options.ExpirationHours),
             CreatedAt = now,
             // TODO(auth): guardar quién la envió (el correo del administrador autenticado).
@@ -183,22 +180,15 @@ public class InvitationService : IInvitationService
     // propósito: el endpoint responde lo mismo en todos los casos.
     private async Task<UserInvitation?> FindValidAsync(string token, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(token) || token.Length > 200)
+        if (!SecureToken.IsWellFormed(token))
             return null;
 
-        var hash = HashToken(token);
-        var hashHex = Convert.ToHexString(hash);
-
+        var hashHex = SecureToken.HashHex(token);
         var invitation = await _context.UserInvitations
             .Include(i => i.User)
             .FirstOrDefaultAsync(i => i.TokenHash == hashHex, cancellationToken);
 
-        if (invitation is null)
-            return null;
-
-        // La búsqueda ya es por hash (no por el token en claro), lo que por sí solo impide medir
-        // tiempos para adivinarlo; la comparación en tiempo constante es una segunda verificación.
-        if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(invitation.TokenHash), hash))
+        if (invitation is null || !SecureToken.Matches(invitation.TokenHash, token))
             return null;
 
         var now = DateTime.UtcNow;
@@ -207,6 +197,4 @@ public class InvitationService : IInvitationService
 
         return invitation;
     }
-
-    private static byte[] HashToken(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
 }

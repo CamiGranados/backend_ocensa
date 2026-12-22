@@ -1,10 +1,14 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.IdentityModel.JsonWebTokens;
 using DashboardApi.DTOs;
 using DashboardApi.Models;
 using DashboardApi.Services;
 
-// Gestión de usuarios de la plataforma. No hay borrado físico: PATCH {id}/status los desactiva.
+// Gestión de usuarios de la plataforma. No hay borrado físico: PATCH {id}/status los bloquea
+// (isActive = false) o desbloquea. Un usuario bloqueado no puede iniciar sesión y las sesiones
+// que tuviera abiertas dejan de servir (ver LoginService.IsSessionValidAsync).
 //
 // Errores (formato estándar de ASP.NET Core):
 //   400 → ValidationProblemDetails; "errors" trae la propiedad con problema (FirstName, Email,
@@ -78,7 +82,7 @@ public class UsersController : ControllerBase
                 title: "El usuario ya definió su contraseña."),
             InvitationResult.UserInactive => Problem(
                 statusCode: StatusCodes.Status400BadRequest,
-                title: "El usuario está inactivo. Actívelo antes de reenviar la invitación."),
+                title: "El usuario está bloqueado. Desbloquéelo antes de reenviar la invitación."),
             InvitationResult.EmailFailed => Problem(
                 statusCode: StatusCodes.Status503ServiceUnavailable,
                 title: "No se pudo enviar el correo de invitación. Intente de nuevo más tarde."),
@@ -100,19 +104,45 @@ public class UsersController : ControllerBase
         return Ok(result.User);
     }
 
-    // PATCH: api/users/5/status
+    // PATCH: api/users/5/status   { "isActive": false } bloquea, { "isActive": true } desbloquea.
+    // 400 si el administrador intenta bloquearse a sí mismo (se quedaría sin acceso).
     [HttpPatch("{id:long}/status")]
     public async Task<ActionResult<UserResponseDto>> UpdateStatus(
         long id,
         [FromBody] UpdateUserStatusRequestDto request,
         CancellationToken cancellationToken)
     {
+        if (request.IsActive == false && id == CurrentUserId())
+        {
+            return Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "No puede bloquear su propia cuenta.");
+        }
+
         var result = await _userService.UpdateStatusAsync(id, request.IsActive!.Value, cancellationToken);
         if (result.Status != UserResultStatus.Ok)
             return ToErrorResult(result.Status);
 
         return Ok(result.User);
     }
+
+    // GET: api/users/5/access-history?page=1&pageSize=10
+    // Inicios de sesión del usuario, del más reciente al más antiguo.
+    [HttpGet("{id:long}/access-history")]
+    public async Task<ActionResult<PagedResultDto<UserAccessResponseDto>>> GetAccessHistory(
+        long id,
+        [FromQuery] PageRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var history = await _userService.GetAccessHistoryAsync(id, request, cancellationToken);
+        return history is null ? UserNotFound() : Ok(history);
+    }
+
+    // Id del administrador que hace la petición (claim "sub" del token).
+    private long? CurrentUserId() =>
+        long.TryParse(User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var userId)
+            ? userId
+            : null;
 
     private ActionResult ToErrorResult(UserResultStatus status) => status switch
     {

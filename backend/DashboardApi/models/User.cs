@@ -3,7 +3,8 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace DashboardApi.Models
 {
-    // Usuario de la plataforma. No se borra físicamente: se desactiva con IsActive.
+    // Usuario de la plataforma. No se borra físicamente: se bloquea con IsActive = false (no puede
+    // iniciar sesión y sus sesiones abiertas dejan de servir).
     //
     // PasswordHash arranca en null: el usuario define su contraseña desde el correo de
     // invitación (pendiente, ver UserService.CreateUserAsync).

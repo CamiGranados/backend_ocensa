@@ -56,6 +56,18 @@ builder.Services
             NameClaimType = LoginService.EmailClaim,
             RoleClaimType = LoginService.RoleClaim
         };
+
+        // Un token bien firmado no basta: si el usuario fue bloqueado o le cambiaron el rol
+        // después de iniciar sesión, responde 401 y el front lo manda al login.
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var loginService = context.HttpContext.RequestServices.GetRequiredService<ILoginService>();
+                if (!await loginService.IsSessionValidAsync(context.Principal!, context.HttpContext.RequestAborted))
+                    context.Fail("La sesión ya no es válida: el usuario fue bloqueado o cambió su rol.");
+            }
+        };
     });
 
 // Por defecto todo endpoint exige sesión (cualquier rol, incluido Solo lectura). Los que piden
@@ -95,6 +107,11 @@ builder.Services.AddSingleton<DashboardApi.Services.IEmailTemplateRenderer, Dash
 // Para SendGrid / Amazon SES: registrar aquí otra implementación de IEmailSender.
 builder.Services.AddScoped<DashboardApi.Services.IEmailSender, DashboardApi.Services.SmtpEmailSender>();
 builder.Services.AddScoped<DashboardApi.Services.IInvitationService, DashboardApi.Services.InvitationService>();
+// "¿Olvidó su contraseña?": el endpoint encola y el worker crea el enlace y envía el correo.
+builder.Services.Configure<DashboardApi.Config.PasswordResetOptions>(builder.Configuration.GetSection("PasswordReset"));
+builder.Services.AddScoped<DashboardApi.Services.IPasswordResetService, DashboardApi.Services.PasswordResetService>();
+builder.Services.AddSingleton<DashboardApi.Services.PasswordResetQueue>();
+builder.Services.AddHostedService<DashboardApi.Services.PasswordResetWorker>();
 builder.Services.AddScoped<IPasswordHasher<DashboardApi.Models.User>, PasswordHasher<DashboardApi.Models.User>>();
 builder.Services.AddScoped<ILoginService, LoginService>();
 

@@ -2,7 +2,7 @@
     crear-cicanalyticsDB.sql
     ------------------------
     Crea la BD cicanalyticsDB (si no existe) y le aplica todas las migraciones
-    de EF del proyecto (15, hasta LimitesOperacionales).
+    de EF del proyecto (17, hasta AgregarRecuperacionContrasena).
 
     Es idempotente: cada migración se salta si ya está en __EFMigrationsHistory,
     así que se puede ejecutar varias veces, sobre una BD vacía o una a medias.
@@ -25,7 +25,7 @@
 
 -- -------------------------------------------- PRUEBA LOCAL
 -- Crea la BD cicanalyticsDB (si no existe) y le aplica todas las migraciones
---   de EF del proyecto (15, hasta LimitesOperacionales).
+--   de EF del proyecto (17, hasta AgregarRecuperacionContrasena).
 --Uso (SSMS conectado al servidor con F5, o):
 -- sqlcmd -S 192.168.60.30 -U sa -P <clave> -C -I -i backend/DashboardApi/Scripts/crear-cicanalyticsDB.sql
 
@@ -1581,6 +1581,101 @@ IF NOT EXISTS (
 BEGIN
     INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
     VALUES (N'20261216193551_LimitesOperacionales', N'8.0.6');
+END;
+GO
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261222185212_AgregarHistorialAccesos'
+)
+BEGIN
+    CREATE TABLE [UserAccessLogs] (
+        [Id] bigint NOT NULL IDENTITY,
+        [UserId] bigint NOT NULL,
+        [AccessedAt] datetime2 NOT NULL,
+        [IpAddress] nvarchar(45) NULL,
+        [UserAgent] nvarchar(512) NULL,
+        CONSTRAINT [PK_UserAccessLogs] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_UserAccessLogs_Users_UserId] FOREIGN KEY ([UserId]) REFERENCES [Users] ([Id]) ON DELETE NO ACTION
+    );
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261222185212_AgregarHistorialAccesos'
+)
+BEGIN
+    CREATE INDEX [IX_UserAccessLogs_UserId_AccessedAt] ON [UserAccessLogs] ([UserId], [AccessedAt]);
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261222185212_AgregarHistorialAccesos'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261222185212_AgregarHistorialAccesos', N'8.0.6');
+END;
+GO
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261222192539_AgregarRecuperacionContrasena'
+)
+BEGIN
+    CREATE TABLE [PasswordResetTokens] (
+        [Id] bigint NOT NULL IDENTITY,
+        [UserId] bigint NOT NULL,
+        [TokenHash] nvarchar(64) NOT NULL,
+        [ExpiresAt] datetime2 NOT NULL,
+        [UsedAt] datetime2 NULL,
+        [CreatedAt] datetime2 NOT NULL,
+        [RequestedFromIp] nvarchar(45) NULL,
+        CONSTRAINT [PK_PasswordResetTokens] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_PasswordResetTokens_Users_UserId] FOREIGN KEY ([UserId]) REFERENCES [Users] ([Id]) ON DELETE NO ACTION
+    );
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261222192539_AgregarRecuperacionContrasena'
+)
+BEGIN
+    CREATE UNIQUE INDEX [IX_PasswordResetTokens_TokenHash] ON [PasswordResetTokens] ([TokenHash]);
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261222192539_AgregarRecuperacionContrasena'
+)
+BEGIN
+    CREATE INDEX [IX_PasswordResetTokens_UserId_CreatedAt] ON [PasswordResetTokens] ([UserId], [CreatedAt]);
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261222192539_AgregarRecuperacionContrasena'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261222192539_AgregarRecuperacionContrasena', N'8.0.6');
 END;
 GO
 

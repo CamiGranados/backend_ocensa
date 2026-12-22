@@ -20,6 +20,8 @@ namespace DashboardApi.Data
         public DbSet<Role> Roles { get; set; }
         public DbSet<User> Users { get; set; }
         public DbSet<UserInvitation> UserInvitations { get; set; }
+        public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
+        public DbSet<UserAccessLog> UserAccessLogs { get; set; }
 
         protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
         {
@@ -170,6 +172,42 @@ namespace DashboardApi.Data
                 .HasOne(i => i.User)
                 .WithMany()
                 .HasForeignKey(i => i.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ----- Recuperación de contraseña -----
+
+            // Se busca por el hash del token: único e indexado.
+            modelBuilder.Entity<PasswordResetToken>()
+                .HasIndex(t => t.TokenHash)
+                .IsUnique();
+
+            // Para la espera entre dos correos al mismo usuario (último CreatedAt por usuario).
+            modelBuilder.Entity<PasswordResetToken>()
+                .HasIndex(t => new { t.UserId, t.CreatedAt });
+
+            modelBuilder.Entity<PasswordResetToken>().Property(t => t.ExpiresAt).HasConversion(utc);
+            modelBuilder.Entity<PasswordResetToken>().Property(t => t.UsedAt).HasConversion(utc);
+            modelBuilder.Entity<PasswordResetToken>().Property(t => t.CreatedAt).HasConversion(utc);
+
+            // Restrict, por lo mismo que las invitaciones.
+            modelBuilder.Entity<PasswordResetToken>()
+                .HasOne(t => t.User)
+                .WithMany()
+                .HasForeignKey(t => t.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ----- Historial de accesos -----
+
+            // El historial se pide por usuario, del más reciente al más antiguo.
+            modelBuilder.Entity<UserAccessLog>()
+                .HasIndex(a => new { a.UserId, a.AccessedAt });
+
+            modelBuilder.Entity<UserAccessLog>().Property(a => a.AccessedAt).HasConversion(utc);
+
+            modelBuilder.Entity<UserAccessLog>()
+                .HasOne(a => a.User)
+                .WithMany()
+                .HasForeignKey(a => a.UserId)
                 .OnDelete(DeleteBehavior.Restrict);
 
             // ----- Límites operacionales -----

@@ -14,6 +14,8 @@ public interface IUserService
     Task<UserResult> CreateUserAsync(UserRequestDto request, CancellationToken cancellationToken);
     Task<UserResult> UpdateUserAsync(long id, UserRequestDto request, CancellationToken cancellationToken);
     Task<UserResult> UpdateStatusAsync(long id, bool isActive, CancellationToken cancellationToken);
+    // null = el usuario no existe.
+    Task<PagedResultDto<UserAccessResponseDto>?> GetAccessHistoryAsync(long id, PageRequestDto request, CancellationToken cancellationToken);
 }
 
 // Resultado de una escritura. El servicio no conoce HTTP: UsersController lo traduce
@@ -195,6 +197,40 @@ public class UserService : IUserService
         }
 
         return new UserResult(UserResultStatus.Ok, await GetUserAsync(id, cancellationToken));
+    }
+
+    public async Task<PagedResultDto<UserAccessResponseDto>?> GetAccessHistoryAsync(
+        long id, PageRequestDto request, CancellationToken cancellationToken)
+    {
+        if (!await _context.Users.AnyAsync(u => u.Id == id, cancellationToken))
+            return null;
+
+        var query = _context.UserAccessLogs.AsNoTracking().Where(a => a.UserId == id);
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        // Más recientes primero.
+        var items = await query
+            .OrderByDescending(a => a.AccessedAt)
+            .ThenByDescending(a => a.Id)
+            .Skip((request.Page - 1) * request.PageSize)
+            .Take(request.PageSize)
+            .Select(a => new UserAccessResponseDto
+            {
+                Id = a.Id,
+                AccessedAt = a.AccessedAt,
+                IpAddress = a.IpAddress,
+                UserAgent = a.UserAgent
+            })
+            .ToListAsync(cancellationToken);
+
+        return new PagedResultDto<UserAccessResponseDto>
+        {
+            Items = items,
+            TotalCount = totalCount,
+            Page = request.Page,
+            PageSize = request.PageSize
+        };
     }
 
     // Reglas de negocio compartidas por alta y edición. excludeUserId: el propio usuario al
