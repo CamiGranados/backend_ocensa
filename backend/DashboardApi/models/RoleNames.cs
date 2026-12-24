@@ -10,8 +10,9 @@ namespace DashboardApi.Models
         public const string SoloLectura = "Solo lectura";
 
         // Permisos (sin rol en el endpoint = basta con tener sesión, incluye Solo lectura):
-        //   Admin        → todo, incluidos usuarios y roles.
-        //   Operador     → cargar y actualizar datos (y límites); no ve ni gestiona usuarios.
+        //   Admin        → todo, incluidos usuarios, roles y límites operacionales.
+        //   Operador     → cargar datos nuevos; sus actualizaciones quedan como solicitud hasta
+        //                  que un Admin las apruebe. No gestiona usuarios ni límites.
         //   Solo lectura → solo consulta.
         public const string GestionDatos = Admin + "," + Operador;
     }

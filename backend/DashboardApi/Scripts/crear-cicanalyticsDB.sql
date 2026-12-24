@@ -2,7 +2,7 @@
     crear-cicanalyticsDB.sql
     ------------------------
     Crea la BD cicanalyticsDB (si no existe) y le aplica todas las migraciones
-    de EF del proyecto (17, hasta AgregarRecuperacionContrasena).
+    de EF del proyecto (18, hasta AgregarSolicitudesYNotificaciones).
 
     Es idempotente: cada migración se salta si ya está en __EFMigrationsHistory,
     así que se puede ejecutar varias veces, sobre una BD vacía o una a medias.
@@ -25,7 +25,7 @@
 
 -- -------------------------------------------- PRUEBA LOCAL
 -- Crea la BD cicanalyticsDB (si no existe) y le aplica todas las migraciones
---   de EF del proyecto (17, hasta AgregarRecuperacionContrasena).
+--   de EF del proyecto (18, hasta AgregarSolicitudesYNotificaciones).
 --Uso (SSMS conectado al servidor con F5, o):
 -- sqlcmd -S 192.168.60.30 -U sa -P <clave> -C -I -i backend/DashboardApi/Scripts/crear-cicanalyticsDB.sql
 
@@ -1676,6 +1676,110 @@ IF NOT EXISTS (
 BEGIN
     INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
     VALUES (N'20261222192539_AgregarRecuperacionContrasena', N'8.0.6');
+END;
+GO
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261224181011_AgregarSolicitudesYNotificaciones'
+)
+BEGIN
+    CREATE TABLE [DataChangeRequests] (
+        [Id] bigint NOT NULL IDENTITY,
+        [RequestedByUserId] bigint NOT NULL,
+        [RequestedAt] datetime2 NOT NULL,
+        [FileName] nvarchar(260) NOT NULL,
+        [FileContent] varbinary(max) NOT NULL,
+        [Summary] nvarchar(300) NOT NULL,
+        [Status] nvarchar(20) NOT NULL,
+        [ReviewedByUserId] bigint NULL,
+        [ReviewedAt] datetime2 NULL,
+        [ReviewComment] nvarchar(500) NULL,
+        [RowVersion] rowversion NOT NULL,
+        CONSTRAINT [PK_DataChangeRequests] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_DataChangeRequests_Users_RequestedByUserId] FOREIGN KEY ([RequestedByUserId]) REFERENCES [Users] ([Id]) ON DELETE NO ACTION,
+        CONSTRAINT [FK_DataChangeRequests_Users_ReviewedByUserId] FOREIGN KEY ([ReviewedByUserId]) REFERENCES [Users] ([Id]) ON DELETE NO ACTION
+    );
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261224181011_AgregarSolicitudesYNotificaciones'
+)
+BEGIN
+    CREATE TABLE [Notifications] (
+        [Id] bigint NOT NULL IDENTITY,
+        [UserId] bigint NOT NULL,
+        [Message] nvarchar(500) NOT NULL,
+        [DataChangeRequestId] bigint NULL,
+        [CreatedAt] datetime2 NOT NULL,
+        [ReadAt] datetime2 NULL,
+        CONSTRAINT [PK_Notifications] PRIMARY KEY ([Id]),
+        CONSTRAINT [FK_Notifications_DataChangeRequests_DataChangeRequestId] FOREIGN KEY ([DataChangeRequestId]) REFERENCES [DataChangeRequests] ([Id]) ON DELETE NO ACTION,
+        CONSTRAINT [FK_Notifications_Users_UserId] FOREIGN KEY ([UserId]) REFERENCES [Users] ([Id]) ON DELETE NO ACTION
+    );
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261224181011_AgregarSolicitudesYNotificaciones'
+)
+BEGIN
+    CREATE INDEX [IX_DataChangeRequests_RequestedByUserId] ON [DataChangeRequests] ([RequestedByUserId]);
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261224181011_AgregarSolicitudesYNotificaciones'
+)
+BEGIN
+    CREATE INDEX [IX_DataChangeRequests_ReviewedByUserId] ON [DataChangeRequests] ([ReviewedByUserId]);
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261224181011_AgregarSolicitudesYNotificaciones'
+)
+BEGIN
+    CREATE INDEX [IX_DataChangeRequests_Status] ON [DataChangeRequests] ([Status]);
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261224181011_AgregarSolicitudesYNotificaciones'
+)
+BEGIN
+    CREATE INDEX [IX_Notifications_DataChangeRequestId] ON [Notifications] ([DataChangeRequestId]);
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261224181011_AgregarSolicitudesYNotificaciones'
+)
+BEGIN
+    CREATE INDEX [IX_Notifications_UserId_CreatedAt] ON [Notifications] ([UserId], [CreatedAt]);
+END;
+GO
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261224181011_AgregarSolicitudesYNotificaciones'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261224181011_AgregarSolicitudesYNotificaciones', N'8.0.6');
 END;
 GO
 

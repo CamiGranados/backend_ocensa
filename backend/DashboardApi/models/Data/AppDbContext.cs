@@ -22,6 +22,8 @@ namespace DashboardApi.Data
         public DbSet<UserInvitation> UserInvitations { get; set; }
         public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
         public DbSet<UserAccessLog> UserAccessLogs { get; set; }
+        public DbSet<DataChangeRequest> DataChangeRequests { get; set; }
+        public DbSet<Notification> Notifications { get; set; }
 
         protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
         {
@@ -208,6 +210,49 @@ namespace DashboardApi.Data
                 .HasOne(a => a.User)
                 .WithMany()
                 .HasForeignKey(a => a.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ----- Solicitudes de actualización de datos (aprobación de un Admin) -----
+
+            modelBuilder.Entity<DataChangeRequest>()
+                .HasIndex(r => r.Status);
+
+            modelBuilder.Entity<DataChangeRequest>().Property(r => r.RequestedAt).HasConversion(utc);
+            modelBuilder.Entity<DataChangeRequest>().Property(r => r.ReviewedAt).HasConversion(utc);
+
+            // Dos relaciones con Users: Restrict en las dos (no se borran usuarios, y SQL Server no
+            // admite dos rutas de cascada hacia la misma tabla).
+            modelBuilder.Entity<DataChangeRequest>()
+                .HasOne(r => r.RequestedBy)
+                .WithMany()
+                .HasForeignKey(r => r.RequestedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<DataChangeRequest>()
+                .HasOne(r => r.ReviewedBy)
+                .WithMany()
+                .HasForeignKey(r => r.ReviewedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // ----- Notificaciones -----
+
+            // La campana pide las del usuario, de la más reciente a la más antigua.
+            modelBuilder.Entity<Notification>()
+                .HasIndex(n => new { n.UserId, n.CreatedAt });
+
+            modelBuilder.Entity<Notification>().Property(n => n.CreatedAt).HasConversion(utc);
+            modelBuilder.Entity<Notification>().Property(n => n.ReadAt).HasConversion(utc);
+
+            modelBuilder.Entity<Notification>()
+                .HasOne(n => n.User)
+                .WithMany()
+                .HasForeignKey(n => n.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Notification>()
+                .HasOne(n => n.DataChangeRequest)
+                .WithMany()
+                .HasForeignKey(n => n.DataChangeRequestId)
                 .OnDelete(DeleteBehavior.Restrict);
 
             // ----- Límites operacionales -----

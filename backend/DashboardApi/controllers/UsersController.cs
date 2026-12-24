@@ -1,7 +1,5 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.IdentityModel.JsonWebTokens;
 using DashboardApi.DTOs;
 using DashboardApi.Models;
 using DashboardApi.Services;
@@ -112,7 +110,7 @@ public class UsersController : ControllerBase
         [FromBody] UpdateUserStatusRequestDto request,
         CancellationToken cancellationToken)
     {
-        if (request.IsActive == false && id == CurrentUserId())
+        if (request.IsActive == false && id == User.GetUserId())
         {
             return Problem(
                 statusCode: StatusCodes.Status400BadRequest,
@@ -137,12 +135,6 @@ public class UsersController : ControllerBase
         var history = await _userService.GetAccessHistoryAsync(id, request, cancellationToken);
         return history is null ? UserNotFound() : Ok(history);
     }
-
-    // Id del administrador que hace la petición (claim "sub" del token).
-    private long? CurrentUserId() =>
-        long.TryParse(User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var userId)
-            ? userId
-            : null;
 
     private ActionResult ToErrorResult(UserResultStatus status) => status switch
     {

@@ -11,7 +11,9 @@ namespace DashboardApi.Controllers
 {
     // Carga de los Excel de seguimiento. Solo Admin y Operador (403 para Solo lectura).
     //   POST procesar   → "Datos nuevos": inserta lo que trae el archivo.
-    //   POST actualizar → "Actualización de datos": corrige días que ya están en la BD.
+    //   POST actualizar → "Actualización de datos": corrige días que ya están en la BD. La de un
+    //                     Operador queda como solicitud hasta que un Admin la apruebe.
+    //   solicitudes/{id} (GET, GET archivo, GET cambios, POST aprobar, POST rechazar) → solo Admin.
     [ApiController]
     [Route("api/[controller]")]
     [Authorize(Roles = RoleNames.GestionDatos)]
@@ -379,7 +381,7 @@ namespace DashboardApi.Controllers
         }
 
         // POST api/LoadFile/actualizar  ("Actualización de datos" en el front)
-        // Corrige días que ya están en la BD con un Excel de la misma plantilla (misma validación
+        // Corrige días que ya están en la BD con UN Excel de la misma plantilla (misma validación
         // que "procesar"):
         //   - Cada fila se ubica por Origen + Tanque + Fecha_Análisis (el día) y, dentro del día,
         //     por Facilidad (punto de muestreo).
@@ -388,7 +390,10 @@ namespace DashboardApi.Controllers
         //     días (esos se cargan por "procesar").
         //   - En un día que sí existe, un punto de muestreo o un fisicoquímico que falte se agrega.
         //   - Metas (TankTargetPeriods) y perfil del tanque (capacidad, fluido) no se tocan.
-        // Todo se guarda en una sola transacción.
+        // Admin: se aplica en el acto (200), en una sola transacción.
+        // Operador: NO se aplica. Se valida igual, el Excel queda guardado como solicitud
+        // (DataChangeRequests), cada Admin activo recibe una notificación y se responde 202. Los
+        // cambios se aplican cuando un Admin la aprueba (POST solicitudes/{id}/aprobar).
         [HttpPost("actualizar")]
         public async Task<IActionResult> Actualizar(List<IFormFile> archivos, CancellationToken cancellationToken)
         {
@@ -396,175 +401,45 @@ namespace DashboardApi.Controllers
             {
                 return BadRequest(new { mensaje = "No se recibió ningún archivo." });
             }
+            if (archivos.Count > 1)
+            {
+                return BadRequest(new { mensaje = "Solo se permite un archivo por actualización." });
+            }
 
             try
             {
-                var (errores, filas) = LeerYValidar(archivos);
-                if (errores.Any())
+                var preparada = await PrepararActualizacionAsync(archivos, cancellationToken);
+                if (preparada.Error is not null)
                 {
-                    return ErroresDeValidacion(errores);
+                    return preparada.Error;
                 }
 
-                // 1. Agrupar el archivo por día y punto de muestreo con las mismas reglas de la
-                //    carga: filas idénticas se ignoran; la primera fila gana y las siguientes
-                //    completan lo que siga vacío.
-                var dias = new Dictionary<(string Compania, string Tanque, DateTime Fecha), DiaArchivo>();
-                var huellasVistas = new HashSet<string>();
-                var filasDuplicadas = 0;
-
-                foreach (var fila in filas)
+                if (User.IsInRole(RoleNames.Admin))
                 {
-                    if (!huellasVistas.Add(RowFingerprint.Key(RowFingerprint.Compute(fila))))
-                    {
-                        filasDuplicadas++;
-                        continue;
-                    }
-
-                    var (compania, tanque, fecha, _) = LeerClaveDia(fila);
-                    var operacion = LeerOperacion(fila);
-                    if (!dias.TryGetValue((compania, tanque, fecha), out var dia))
-                    {
-                        dias[(compania, tanque, fecha)] = dia =
-                            new DiaArchivo(fila.GetValueOrDefault("archivoOrigen") ?? "(desconocido)", operacion);
-                    }
-                    else
-                    {
-                        CompletarVacios(dia.Operacion, operacion);
-                    }
-
-                    var medicion = LeerMedicion(fila);
-                    var fisicoquimico = LeerFisicoquimico(fila);
-                    var tieneFisicoquimico = TieneDatos(fisicoquimico);
-                    if (!TieneDatos(medicion) && !tieneFisicoquimico) continue;
-
-                    if (!dia.Puntos.TryGetValue(medicion.Sampling_Point, out var punto))
-                        dia.Puntos[medicion.Sampling_Point] = punto = new PuntoArchivo(medicion);
-                    else
-                        CompletarVacios(punto.Medicion, medicion);
-
-                    if (tieneFisicoquimico) punto.Fisicoquimicos.Add(fisicoquimico);
+                    await _db.SaveChangesAsync(cancellationToken);
+                    return Ok(ResultadoActualizacion(preparada));
                 }
 
-                if (dias.Count == 0)
+                // Operador: los cambios preparados se descartan; solo se guarda la solicitud.
+                _db.ChangeTracker.Clear();
+                if (preparada.SinCambios)
                 {
-                    return UnprocessableEntity(new ProcesarArchivosResultadoDto
-                    {
-                        Exito = false,
-                        Mensaje = "El archivo no trae filas para actualizar.",
-                    });
+                    return Ok(ResultadoActualizacion(preparada));
                 }
 
-                // 2. Traer de la BD los días del archivo con sus mediciones y fisicoquímicos.
-                var companias = await _db.Companies.AsNoTracking().ToDictionaryAsync(c => c.Name, c => c.Id, cancellationToken);
-                var tanques = await _db.Tanks.AsNoTracking().ToDictionaryAsync(t => t.Name, t => t.Id, cancellationToken);
-
-                var tankIds = dias.Keys
-                    .Where(k => tanques.ContainsKey(k.Tanque))
-                    .Select(k => tanques[k.Tanque])
-                    .Distinct()
-                    .ToList();
-                var desde = dias.Keys.Min(k => k.Fecha);
-                var hasta = dias.Keys.Max(k => k.Fecha);
-
-                var operacionesBd = (await _db.TankDailyOperations
-                        .Include(o => o.Measurements)
-                        .Where(o => tankIds.Contains(o.TankId) && o.Date >= desde && o.Date <= hasta)
-                        .ToListAsync(cancellationToken))
-                    .ToDictionary(o => (o.CompanyId, o.TankId, o.Date));
-
-                // Mismo filtro que las operaciones; en orden de carga para emparejarlos por posición.
-                var fisicoquimicosBd = (await _db.PhysicalChemistries
-                        .Where(p => tankIds.Contains(p.Measurement!.Operation!.TankId)
-                                    && p.Measurement.Operation.Date >= desde
-                                    && p.Measurement.Operation.Date <= hasta)
-                        .OrderBy(p => p.Id)
-                        .ToListAsync(cancellationToken))
-                    .ToLookup(p => p.MeasurementId);
-
-                TankDailyOperation? Buscar((string Compania, string Tanque, DateTime Fecha) clave) =>
-                    companias.TryGetValue(clave.Compania, out var companyId)
-                    && tanques.TryGetValue(clave.Tanque, out var tankId)
-                    && operacionesBd.TryGetValue((companyId, tankId, clave.Fecha), out var encontrada)
-                        ? encontrada
-                        : null;
-
-                var faltantes = dias.Where(d => Buscar(d.Key) is null).ToList();
-                if (faltantes.Any())
-                {
-                    return UnprocessableEntity(new ProcesarArchivosResultadoDto
-                    {
-                        Exito = false,
-                        Mensaje = $"{faltantes.Count} día(s) del archivo no existen en la base de datos y no se actualizó nada. " +
-                                  "Cárguelos como datos nuevos o revise Origen, Tanque y Fecha_Análisis.",
-                        Errores = faltantes.Select(d => new ErrorArchivoDto
-                        {
-                            Archivo = d.Value.Archivo,
-                            Columna = "Fecha_Análisis",
-                            Motivo = "No hay datos cargados para este origen, tanque y fecha.",
-                            ValorEncontrado = $"{d.Key.Compania} / {d.Key.Tanque} / {d.Key.Fecha.ToString("dd/MM/yyyy", CulturaDatos)}",
-                        }).ToList(),
-                    });
-                }
-
-                // 3. Aplicar el archivo sobre lo guardado.
-                foreach (var (clave, dia) in dias)
-                {
-                    var operacion = Buscar(clave)!;
-                    AplicarValores(operacion, dia.Operacion);
-
-                    foreach (var punto in dia.Puntos.Values)
-                    {
-                        // Sin distinguir mayúsculas, igual que el índice único de la BD.
-                        var medicion = operacion.Measurements.FirstOrDefault(m =>
-                            string.Equals(m.Sampling_Point, punto.Medicion.Sampling_Point, StringComparison.OrdinalIgnoreCase));
-                        if (medicion is null)
-                        {
-                            // Punto de muestreo que no se había cargado para este día.
-                            medicion = punto.Medicion;
-                            operacion.Measurements.Add(medicion);
-                        }
-                        else
-                        {
-                            AplicarValores(medicion, punto.Medicion);
-                        }
-
-                        // Un mismo punto y día puede tener varios fisicoquímicos (varias filas en el
-                        // Excel): el k-ésimo del archivo corrige el k-ésimo guardado; los que
-                        // sobren se agregan.
-                        var actuales = fisicoquimicosBd[medicion.Id].ToList();
-                        for (var i = 0; i < punto.Fisicoquimicos.Count; i++)
-                        {
-                            if (i < actuales.Count)
-                            {
-                                AplicarValores(actuales[i], punto.Fisicoquimicos[i]);
-                            }
-                            else
-                            {
-                                punto.Fisicoquimicos[i].Measurement = medicion;
-                                _db.PhysicalChemistries.Add(punto.Fisicoquimicos[i]);
-                            }
-                        }
-                    }
-                }
-
-                // 4. Guardar. EF solo marca como modificado el registro en el que algo cambió.
-                _db.ChangeTracker.DetectChanges();
-                var cambios = _db.ChangeTracker.Entries().ToList();
-                var modificados = cambios.Count(e => e.State == EntityState.Modified);
-                var agregados = cambios.Count(e => e.State == EntityState.Added);
-                await _db.SaveChangesAsync(cancellationToken);
-
-                return Ok(new
+                var solicitudId = await CrearSolicitudAsync(archivos[0], preparada, cancellationToken);
+                return Accepted(new
                 {
                     exito = true,
-                    mensaje = modificados + agregados == 0
-                        ? "El archivo no trae cambios: los datos ya coincidían con la base de datos."
-                        : $"Actualización completada: {modificados} registro(s) modificado(s) y {agregados} agregado(s).",
-                    totalFilas = filas.Count,
-                    diasRevisados = dias.Count,
-                    registrosModificados = modificados,
-                    registrosAgregados = agregados,
-                    filasDuplicadas,
+                    pendienteAprobacion = true,
+                    solicitudId,
+                    mensaje = $"Solicitud enviada: el archivo modificaría {preparada.Modificados} registro(s) y agregaría {preparada.Agregados}. " +
+                              "Los cambios se aplicarán cuando un administrador la apruebe; te avisaremos en la campana.",
+                    totalFilas = preparada.TotalFilas,
+                    diasRevisados = preparada.DiasRevisados,
+                    registrosModificados = preparada.Modificados,
+                    registrosAgregados = preparada.Agregados,
+                    filasDuplicadas = preparada.FilasDuplicadas,
                 });
             }
             catch (Exception ex)
@@ -572,6 +447,573 @@ namespace DashboardApi.Controllers
                 return StatusCode(500, new { mensaje = "Error al actualizar los datos.", detalle = ex.Message });
             }
         }
+
+        // ═══════════════════════════════════════════════════════
+        // Solicitudes de actualización (las envía un Operador; las resuelve un Admin)
+        // ═══════════════════════════════════════════════════════
+
+        // GET api/LoadFile/solicitudes/5  (solo Admin)
+        [HttpGet("solicitudes/{id:long}")]
+        [Authorize(Roles = RoleNames.Admin)]
+        public async Task<ActionResult<SolicitudCambioDto>> GetSolicitud(long id, CancellationToken cancellationToken)
+        {
+            var solicitud = await _db.DataChangeRequests
+                .AsNoTracking()
+                .Where(r => r.Id == id)
+                .Select(r => new SolicitudCambioDto
+                {
+                    Id = r.Id,
+                    FileName = r.FileName,
+                    Summary = r.Summary,
+                    Status = r.Status,
+                    RequestedAt = r.RequestedAt,
+                    RequestedByName = r.RequestedBy.FirstName + " " + r.RequestedBy.LastName,
+                    RequestedByEmail = r.RequestedBy.Email,
+                    ReviewedAt = r.ReviewedAt,
+                    ReviewedByName = r.ReviewedBy == null ? null : r.ReviewedBy.FirstName + " " + r.ReviewedBy.LastName,
+                    ReviewComment = r.ReviewComment,
+                })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            return solicitud is null ? SolicitudNoEncontrada() : Ok(solicitud);
+        }
+
+        // GET api/LoadFile/solicitudes/5/archivo  (solo Admin): el Excel tal como lo envió el
+        // Operador, para la vista previa de carga-datos.
+        [HttpGet("solicitudes/{id:long}/archivo")]
+        [Authorize(Roles = RoleNames.Admin)]
+        public async Task<IActionResult> GetArchivoSolicitud(long id, CancellationToken cancellationToken)
+        {
+            var archivo = await _db.DataChangeRequests
+                .AsNoTracking()
+                .Where(r => r.Id == id)
+                .Select(r => new { r.FileName, r.FileContent })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            return archivo is null
+                ? SolicitudNoEncontrada()
+                : File(archivo.FileContent, TipoXlsx, archivo.FileName);
+        }
+
+        // GET api/LoadFile/solicitudes/5/cambios  (solo Admin)
+        // "Antes → después": qué cambiaría HOY el archivo de la solicitud, celda por celda (solo las
+        // que cambian). Usa la misma preparación que aprobar, sobre los datos actuales, y no guarda
+        // nada. 422 si el archivo ya no se puede aplicar (el mismo error que daría al aprobar).
+        [HttpGet("solicitudes/{id:long}/cambios")]
+        [Authorize(Roles = RoleNames.Admin)]
+        public async Task<IActionResult> GetCambiosSolicitud(long id, CancellationToken cancellationToken)
+        {
+            var solicitud = await _db.DataChangeRequests
+                .AsNoTracking()
+                .Where(r => r.Id == id)
+                .Select(r => new { r.FileName, r.FileContent })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (solicitud is null)
+            {
+                return SolicitudNoEncontrada();
+            }
+
+            try
+            {
+                var archivo = ArchivoGuardado(solicitud.FileName, solicitud.FileContent);
+                var preparada = await PrepararActualizacionAsync([archivo], cancellationToken);
+                if (preparada.Error is not null)
+                {
+                    return preparada.Error;
+                }
+
+                var cambios = await ListarCambiosAsync(cancellationToken);
+                _db.ChangeTracker.Clear();   // solo se consultó: nada de esto se guarda
+
+                return Ok(new CambiosSolicitudDto
+                {
+                    Total = cambios.Count,
+                    Cambios = cambios.Take(MaxCambiosListados).ToList(),
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { mensaje = "Error al calcular los cambios de la solicitud.", detalle = ex.Message });
+            }
+        }
+
+        // POST api/LoadFile/solicitudes/5/aprobar  (solo Admin)
+        // Aplica el Excel con las mismas reglas de "actualizar", sobre los datos como estén ahora.
+        // Datos, estado de la solicitud y notificaciones se guardan juntos: si algo falla no queda
+        // nada a medias. Si el archivo ya no se puede aplicar (p. ej. 422) la solicitud sigue
+        // pendiente y el Admin puede rechazarla. 409 si ya estaba resuelta.
+        [HttpPost("solicitudes/{id:long}/aprobar")]
+        [Authorize(Roles = RoleNames.Admin)]
+        public async Task<IActionResult> AprobarSolicitud(long id, CancellationToken cancellationToken)
+        {
+            var solicitud = await _db.DataChangeRequests.FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+            if (solicitud is null)
+            {
+                return SolicitudNoEncontrada();
+            }
+            if (solicitud.Status != DataChangeRequestStatus.Pending)
+            {
+                return SolicitudYaResuelta(solicitud.Status);
+            }
+
+            try
+            {
+                var archivo = ArchivoGuardado(solicitud.FileName, solicitud.FileContent);
+                var preparada = await PrepararActualizacionAsync([archivo], cancellationToken);
+                if (preparada.Error is not null)
+                {
+                    return preparada.Error;
+                }
+
+                await ResolverSolicitudAsync(solicitud, DataChangeRequestStatus.Approved,
+                    MensajeActualizacion(preparada), cancellationToken);
+                await _db.SaveChangesAsync(cancellationToken);
+                return Ok(ResultadoActualizacion(preparada));
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return SolicitudYaResuelta(null);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { mensaje = "Error al aplicar la solicitud.", detalle = ex.Message });
+            }
+        }
+
+        // POST api/LoadFile/solicitudes/5/rechazar  { "motivo": "..." }  (solo Admin)
+        // No toca los datos. 409 si ya estaba resuelta.
+        [HttpPost("solicitudes/{id:long}/rechazar")]
+        [Authorize(Roles = RoleNames.Admin)]
+        public async Task<IActionResult> RechazarSolicitud(
+            long id,
+            [FromBody] RechazoSolicitudDto request,
+            CancellationToken cancellationToken)
+        {
+            var solicitud = await _db.DataChangeRequests.FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+            if (solicitud is null)
+            {
+                return SolicitudNoEncontrada();
+            }
+            if (solicitud.Status != DataChangeRequestStatus.Pending)
+            {
+                return SolicitudYaResuelta(solicitud.Status);
+            }
+
+            var motivo = string.IsNullOrWhiteSpace(request.Motivo) ? null : request.Motivo.Trim();
+            await ResolverSolicitudAsync(solicitud, DataChangeRequestStatus.Rejected, motivo, cancellationToken);
+            try
+            {
+                await _db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return SolicitudYaResuelta(null);
+            }
+
+            return Ok(new { exito = true, mensaje = "Solicitud rechazada. No se aplicó ningún cambio." });
+        }
+
+        // Lee, valida y aplica el archivo de actualización sobre las entidades de la BD SIN
+        // guardar: los cambios quedan en el ChangeTracker. Quien llama decide si los guarda
+        // (SaveChanges) o los descarta (ChangeTracker.Clear). Error != null → responder eso.
+        private async Task<ActualizacionPreparada> PrepararActualizacionAsync(
+            List<IFormFile> archivos, CancellationToken cancellationToken)
+        {
+            var (errores, filas) = LeerYValidar(archivos);
+            if (errores.Any())
+            {
+                return new ActualizacionPreparada(ErroresDeValidacion(errores));
+            }
+
+            // 1. Agrupar el archivo por día y punto de muestreo con las mismas reglas de la
+            //    carga: filas idénticas se ignoran; la primera fila gana y las siguientes
+            //    completan lo que siga vacío.
+            var dias = new Dictionary<(string Compania, string Tanque, DateTime Fecha), DiaArchivo>();
+            var huellasVistas = new HashSet<string>();
+            var filasDuplicadas = 0;
+
+            foreach (var fila in filas)
+            {
+                if (!huellasVistas.Add(RowFingerprint.Key(RowFingerprint.Compute(fila))))
+                {
+                    filasDuplicadas++;
+                    continue;
+                }
+
+                var (compania, tanque, fecha, _) = LeerClaveDia(fila);
+                var operacion = LeerOperacion(fila);
+                if (!dias.TryGetValue((compania, tanque, fecha), out var dia))
+                {
+                    dias[(compania, tanque, fecha)] = dia =
+                        new DiaArchivo(fila.GetValueOrDefault("archivoOrigen") ?? "(desconocido)", operacion);
+                }
+                else
+                {
+                    CompletarVacios(dia.Operacion, operacion);
+                }
+
+                var medicion = LeerMedicion(fila);
+                var fisicoquimico = LeerFisicoquimico(fila);
+                var tieneFisicoquimico = TieneDatos(fisicoquimico);
+                if (!TieneDatos(medicion) && !tieneFisicoquimico) continue;
+
+                if (!dia.Puntos.TryGetValue(medicion.Sampling_Point, out var punto))
+                    dia.Puntos[medicion.Sampling_Point] = punto = new PuntoArchivo(medicion);
+                else
+                    CompletarVacios(punto.Medicion, medicion);
+
+                if (tieneFisicoquimico) punto.Fisicoquimicos.Add(fisicoquimico);
+            }
+
+            if (dias.Count == 0)
+            {
+                return new ActualizacionPreparada(UnprocessableEntity(new ProcesarArchivosResultadoDto
+                {
+                    Exito = false,
+                    Mensaje = "El archivo no trae filas para actualizar.",
+                }));
+            }
+
+            // 2. Traer de la BD los días del archivo con sus mediciones y fisicoquímicos.
+            var companias = await _db.Companies.AsNoTracking().ToDictionaryAsync(c => c.Name, c => c.Id, cancellationToken);
+            var tanques = await _db.Tanks.AsNoTracking().ToDictionaryAsync(t => t.Name, t => t.Id, cancellationToken);
+
+            var tankIds = dias.Keys
+                .Where(k => tanques.ContainsKey(k.Tanque))
+                .Select(k => tanques[k.Tanque])
+                .Distinct()
+                .ToList();
+            var desde = dias.Keys.Min(k => k.Fecha);
+            var hasta = dias.Keys.Max(k => k.Fecha);
+
+            var operacionesBd = (await _db.TankDailyOperations
+                    .Include(o => o.Measurements)
+                    .Where(o => tankIds.Contains(o.TankId) && o.Date >= desde && o.Date <= hasta)
+                    .ToListAsync(cancellationToken))
+                .ToDictionary(o => (o.CompanyId, o.TankId, o.Date));
+
+            // Mismo filtro que las operaciones; en orden de carga para emparejarlos por posición.
+            var fisicoquimicosBd = (await _db.PhysicalChemistries
+                    .Where(p => tankIds.Contains(p.Measurement!.Operation!.TankId)
+                                && p.Measurement.Operation.Date >= desde
+                                && p.Measurement.Operation.Date <= hasta)
+                    .OrderBy(p => p.Id)
+                    .ToListAsync(cancellationToken))
+                .ToLookup(p => p.MeasurementId);
+
+            TankDailyOperation? Buscar((string Compania, string Tanque, DateTime Fecha) clave) =>
+                companias.TryGetValue(clave.Compania, out var companyId)
+                && tanques.TryGetValue(clave.Tanque, out var tankId)
+                && operacionesBd.TryGetValue((companyId, tankId, clave.Fecha), out var encontrada)
+                    ? encontrada
+                    : null;
+
+            var faltantes = dias.Where(d => Buscar(d.Key) is null).ToList();
+            if (faltantes.Any())
+            {
+                return new ActualizacionPreparada(UnprocessableEntity(new ProcesarArchivosResultadoDto
+                {
+                    Exito = false,
+                    Mensaje = $"{faltantes.Count} día(s) del archivo no existen en la base de datos y no se actualizó nada. " +
+                              "Cárguelos como datos nuevos o revise Origen, Tanque y Fecha_Análisis.",
+                    Errores = faltantes.Select(d => new ErrorArchivoDto
+                    {
+                        Archivo = d.Value.Archivo,
+                        Columna = "Fecha_Análisis",
+                        Motivo = "No hay datos cargados para este origen, tanque y fecha.",
+                        ValorEncontrado = $"{d.Key.Compania} / {d.Key.Tanque} / {d.Key.Fecha.ToString("dd/MM/yyyy", CulturaDatos)}",
+                    }).ToList(),
+                }));
+            }
+
+            // 3. Aplicar el archivo sobre lo guardado.
+            foreach (var (clave, dia) in dias)
+            {
+                var operacion = Buscar(clave)!;
+                AplicarValores(operacion, dia.Operacion);
+
+                foreach (var punto in dia.Puntos.Values)
+                {
+                    // Sin distinguir mayúsculas, igual que el índice único de la BD.
+                    var medicion = operacion.Measurements.FirstOrDefault(m =>
+                        string.Equals(m.Sampling_Point, punto.Medicion.Sampling_Point, StringComparison.OrdinalIgnoreCase));
+                    if (medicion is null)
+                    {
+                        // Punto de muestreo que no se había cargado para este día.
+                        medicion = punto.Medicion;
+                        operacion.Measurements.Add(medicion);
+                    }
+                    else
+                    {
+                        AplicarValores(medicion, punto.Medicion);
+                    }
+
+                    // Un mismo punto y día puede tener varios fisicoquímicos (varias filas en el
+                    // Excel): el k-ésimo del archivo corrige el k-ésimo guardado; los que
+                    // sobren se agregan.
+                    var actuales = fisicoquimicosBd[medicion.Id].ToList();
+                    for (var i = 0; i < punto.Fisicoquimicos.Count; i++)
+                    {
+                        if (i < actuales.Count)
+                        {
+                            AplicarValores(actuales[i], punto.Fisicoquimicos[i]);
+                        }
+                        else
+                        {
+                            punto.Fisicoquimicos[i].Measurement = medicion;
+                            _db.PhysicalChemistries.Add(punto.Fisicoquimicos[i]);
+                        }
+                    }
+                }
+            }
+
+            // 4. Contar lo que cambiaría. EF solo marca como modificado el registro en el que algo
+            //    cambió.
+            _db.ChangeTracker.DetectChanges();
+            var cambios = _db.ChangeTracker.Entries().ToList();
+            return new ActualizacionPreparada(
+                Error: null,
+                TotalFilas: filas.Count,
+                DiasRevisados: dias.Count,
+                Modificados: cambios.Count(e => e.State == EntityState.Modified),
+                Agregados: cambios.Count(e => e.State == EntityState.Added),
+                FilasDuplicadas: filasDuplicadas);
+        }
+
+        private static string MensajeActualizacion(ActualizacionPreparada preparada) => preparada.SinCambios
+            ? "El archivo no trae cambios: los datos ya coincidían con la base de datos."
+            : $"Actualización completada: {preparada.Modificados} registro(s) modificado(s) y {preparada.Agregados} agregado(s).";
+
+        private static object ResultadoActualizacion(ActualizacionPreparada preparada) => new
+        {
+            exito = true,
+            mensaje = MensajeActualizacion(preparada),
+            totalFilas = preparada.TotalFilas,
+            diasRevisados = preparada.DiasRevisados,
+            registrosModificados = preparada.Modificados,
+            registrosAgregados = preparada.Agregados,
+            filasDuplicadas = preparada.FilasDuplicadas,
+        };
+
+        // Guarda el Excel como solicitud pendiente y le avisa a cada Admin activo.
+        private async Task<long> CrearSolicitudAsync(
+            IFormFile archivo, ActualizacionPreparada preparada, CancellationToken cancellationToken)
+        {
+            var solicitanteId = User.GetUserId()
+                ?? throw new InvalidOperationException("La sesión no trae el id del usuario.");
+            var solicitante = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == solicitanteId)
+                .Select(u => u.FirstName + " " + u.LastName)
+                .FirstAsync(cancellationToken);
+
+            using var contenido = new MemoryStream();
+            await archivo.CopyToAsync(contenido, cancellationToken);
+
+            var ahora = DateTime.UtcNow;
+            var nombreArchivo = Recortar(Path.GetFileName(archivo.FileName), 260);
+            var solicitud = new DataChangeRequest
+            {
+                RequestedByUserId = solicitanteId,
+                RequestedAt = ahora,
+                FileName = nombreArchivo,
+                FileContent = contenido.ToArray(),
+                Summary = $"{preparada.Modificados} registro(s) a modificar y {preparada.Agregados} a agregar.",
+            };
+            _db.DataChangeRequests.Add(solicitud);
+
+            var mensaje = Recortar($"{solicitante} solicitó actualizar datos con el archivo \"{nombreArchivo}\".", 500);
+            var adminIds = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.IsActive && u.Role.Name == RoleNames.Admin)
+                .Select(u => u.Id)
+                .ToListAsync(cancellationToken);
+            foreach (var adminId in adminIds)
+            {
+                _db.Notifications.Add(new Notification
+                {
+                    UserId = adminId,
+                    Message = mensaje,
+                    CreatedAt = ahora,
+                    DataChangeRequest = solicitud,
+                });
+            }
+
+            await _db.SaveChangesAsync(cancellationToken);
+            return solicitud.Id;
+        }
+
+        // Marca la solicitud como aprobada o rechazada por el Admin de la sesión. Sus notificaciones
+        // quedan leídas para todos los Admin (ya no hay nada que revisar) y el Operador que la envió
+        // recibe una nueva con el resultado. No guarda.
+        // comentario: al aprobar, el resultado de aplicar el archivo; al rechazar, el motivo.
+        private async Task ResolverSolicitudAsync(
+            DataChangeRequest solicitud, string estado, string? comentario, CancellationToken cancellationToken)
+        {
+            var ahora = DateTime.UtcNow;
+            var revisorId = User.GetUserId();
+            solicitud.Status = estado;
+            solicitud.ReviewedByUserId = revisorId;
+            solicitud.ReviewedAt = ahora;
+            solicitud.ReviewComment = comentario is null ? null : Recortar(comentario, 500);
+
+            // Antes de agregar la del Operador: esta consulta solo ve lo que ya está en la BD.
+            var sinLeer = await _db.Notifications
+                .Where(n => n.DataChangeRequestId == solicitud.Id && n.ReadAt == null)
+                .ToListAsync(cancellationToken);
+            foreach (var notificacion in sinLeer)
+            {
+                notificacion.ReadAt = ahora;
+            }
+
+            var revisor = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == revisorId)
+                .Select(u => u.FirstName + " " + u.LastName)
+                .FirstOrDefaultAsync(cancellationToken) ?? "Un administrador";
+            var aviso = estado == DataChangeRequestStatus.Approved
+                ? $"{revisor} aprobó tu actualización de datos (\"{solicitud.FileName}\"). {comentario}"
+                : $"{revisor} rechazó tu actualización de datos (\"{solicitud.FileName}\"). " +
+                  (comentario is null ? "No se aplicó ningún cambio." : $"Motivo: {comentario}");
+            _db.Notifications.Add(new Notification
+            {
+                UserId = solicitud.RequestedByUserId,
+                Message = Recortar(aviso, 500),
+                CreatedAt = ahora,
+                DataChangeRequestId = solicitud.Id,
+            });
+        }
+
+        // Excel guardado en una solicitud, como si llegara en la petición (para LeerYValidar).
+        private static FormFile ArchivoGuardado(string nombre, byte[] contenido)
+        {
+            var stream = new MemoryStream(contenido, writable: false);
+            return new FormFile(stream, 0, stream.Length, "archivos", nombre);
+        }
+
+        // Lo que dejó PrepararActualizacionAsync en el ChangeTracker, celda por celda: en lo
+        // modificado, cada campo que cambió (antes → después); en lo agregado (punto de muestreo o
+        // fisicoquímico nuevo), cada campo con valor.
+        private async Task<List<CambioDto>> ListarCambiosAsync(CancellationToken cancellationToken)
+        {
+            var companias = await _db.Companies.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.Name, cancellationToken);
+            var tanques = await _db.Tanks.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Name, cancellationToken);
+
+            var cambios = new List<(CambioDto Cambio, DateTime Fecha, int Orden)>();
+            foreach (var entrada in _db.ChangeTracker.Entries())
+            {
+                if (entrada.State is not (EntityState.Modified or EntityState.Added)) continue;
+
+                var (operacion, punto) = entrada.Entity switch
+                {
+                    TankDailyOperation o => (o, string.Empty),
+                    Measurement m => (m.Operation, m.Sampling_Point),
+                    PhysicalChemistry p => (p.Measurement?.Operation, p.Measurement?.Sampling_Point ?? string.Empty),
+                    _ => (null, string.Empty),
+                };
+                if (operacion is null) continue;
+
+                var agregado = entrada.State == EntityState.Added;
+                foreach (var propiedad in entrada.Properties)
+                {
+                    if (!ColumnasPorCampo.TryGetValue((entrada.Metadata.ClrType, propiedad.Metadata.Name), out var columna)) continue;
+                    if (!agregado && !propiedad.IsModified) continue;
+
+                    var despues = TextoCelda(propiedad.CurrentValue);
+                    if (agregado && despues is null) continue;
+
+                    cambios.Add((new CambioDto
+                    {
+                        Origen = companias.GetValueOrDefault(operacion.CompanyId, string.Empty),
+                        Tanque = tanques.GetValueOrDefault(operacion.TankId, string.Empty),
+                        Fecha = operacion.Date.ToString("dd/MM/yyyy", CulturaDatos),
+                        Punto = punto,
+                        Campo = columna.Nombre,
+                        Antes = agregado ? null : TextoCelda(propiedad.OriginalValue),
+                        Despues = despues,
+                        Agregado = agregado,
+                    }, operacion.Date, columna.Orden));
+                }
+            }
+
+            return cambios
+                .OrderBy(c => c.Cambio.Tanque)
+                .ThenBy(c => c.Fecha)
+                .ThenBy(c => c.Cambio.Origen)
+                .ThenBy(c => c.Cambio.Punto)
+                .ThenBy(c => c.Orden)
+                .Select(c => c.Cambio)
+                .ToList();
+        }
+
+        // Valor de una celda como lo muestra el Excel en Colombia: "1.250,5", "12/03/2026".
+        private static string? TextoCelda(object? valor) => valor switch
+        {
+            null => null,
+            string texto => string.IsNullOrWhiteSpace(texto) ? null : texto,
+            decimal numero => numero.ToString("#,##0.####", CulturaDatos),
+            DateTime fecha => fecha.ToString("dd/MM/yyyy", CulturaDatos),
+            _ => Convert.ToString(valor, CulturaDatos),
+        };
+
+        private const int MaxCambiosListados = 5000;
+
+        // Campo de la BD → columna del Excel, en el orden de la plantilla, para el "antes → después".
+        // Debe coincidir con LeerOperacion / LeerMedicion / LeerFisicoquimico. "Facilidad" no está:
+        // va en la columna Punto.
+        private static readonly Dictionary<(Type Tipo, string Campo), (string Nombre, int Orden)> ColumnasPorCampo =
+            new (Type Tipo, string Campo, string Nombre)[]
+            {
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Station), "Estacion"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Injection_date), "Fecha_Inyección"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Last_Biocida_Injection), "Última inyección Biocida (ppm)"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Scheduled_Dose), "Dosis Programada (ppm)"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Actual_Injected_Dose), "Dosis Real Inyectada (ppm)"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Programmed_volume), "Volumen Programado (Gls)"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Real_Volume), "Volumen Real Inyectado (Gls)"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.GSV_bls), "GSV (bls)"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.API), "API a 60°"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Estimated_FWV), "FWV Estimado (bls)"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Reported_FWV), "FWV Reportado (bls)"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Calculated_FWV), "FWV Calculado (bls)"),
+                (typeof(TankDailyOperation), nameof(TankDailyOperation.Increased_FWV), "FWV Incrementada"),
+                (typeof(Measurement), nameof(Measurement.Standard_Sampling_Type), "Tipo_Muestreo"),
+                (typeof(Measurement), nameof(Measurement.BSR_planct), "BSR (bact/ml)"),
+                (typeof(Measurement), nameof(Measurement.BPA_planct), "BPA (bact/ml)"),
+                (typeof(Measurement), nameof(Measurement.BHT_planct), "BHT (bact/ml)"),
+                (typeof(Measurement), nameof(Measurement.BAnT_planct), "BAnT (bact/ml)"),
+                (typeof(Measurement), nameof(Measurement.Biocida_percent), "Residual Biocida (%)"),
+                (typeof(Measurement), nameof(Measurement.THPS_percent), "Residual THPS (%)"),
+                (typeof(Measurement), nameof(Measurement.Residual_THPS), "Residual THPS (ppm)"),
+                (typeof(PhysicalChemistry), nameof(PhysicalChemistry.Temperature_C), "Temperatura (°C)"),
+                (typeof(PhysicalChemistry), nameof(PhysicalChemistry.H2S_mgL), "Sulfuros (mg/L)"),
+                (typeof(PhysicalChemistry), nameof(PhysicalChemistry.pH), "pH"),
+                (typeof(PhysicalChemistry), nameof(PhysicalChemistry.Conductivity_uScm), "Conductividad (µS/cm)"),
+                (typeof(PhysicalChemistry), nameof(PhysicalChemistry.Alkalinity_mgL), "Alcalinidad (CaCO3)"),
+                (typeof(PhysicalChemistry), nameof(PhysicalChemistry.calcium_mgL), "Calcio Total (mg/L)"),
+                (typeof(PhysicalChemistry), nameof(PhysicalChemistry.BSW_percent), "BSW (%)"),
+                (typeof(PhysicalChemistry), nameof(PhysicalChemistry.General_Corrosion_Rate_ppm), "Vel_Corrosión_Generalizada"),
+                (typeof(PhysicalChemistry), nameof(PhysicalChemistry.Maximum_Sting_Speed_ppm), "Vel_Picadura_Máxima"),
+                (typeof(PhysicalChemistry), nameof(PhysicalChemistry.electrochemical_corrosion_rate), "Vel_Corrosión_Electroquímica"),
+            }
+            .Select((c, orden) => (c.Tipo, c.Campo, c.Nombre, orden))
+            .ToDictionary(c => (c.Tipo, c.Campo), c => (c.Nombre, c.orden));
+
+        private const string TipoXlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+        private ObjectResult SolicitudNoEncontrada() =>
+            Problem(statusCode: StatusCodes.Status404NotFound, title: "Solicitud no encontrada.");
+
+        // estado null = la resolvió otro Admin mientras esta petición la aplicaba.
+        private ObjectResult SolicitudYaResuelta(string? estado) =>
+            Problem(
+                statusCode: StatusCodes.Status409Conflict,
+                title: estado is null
+                    ? "Otro administrador acaba de resolver esta solicitud."
+                    : $"La solicitud ya fue {estado.ToLowerInvariant()}.");
+
+        private static string Recortar(string texto, int maximo) =>
+            texto.Length <= maximo ? texto : texto[..maximo];
 
         // Lee y valida todos los Excel. Si algún archivo trae errores no se guarda nada (el
         // llamador responde 422 con la lista completa). Cada fila válida queda marcada con su
@@ -818,6 +1260,18 @@ namespace DashboardApi.Controllers
         // (170.09659999999998 vs 170.0966) contaría como un cambio que no existe.
         private static decimal? A4Decimales(decimal? valor) =>
             valor.HasValue ? Math.Round(valor.Value, 4, MidpointRounding.AwayFromZero) : null;
+
+        // Resultado de PrepararActualizacionAsync: los cambios quedan en el ChangeTracker sin guardar.
+        private sealed record ActualizacionPreparada(
+            IActionResult? Error,
+            int TotalFilas = 0,
+            int DiasRevisados = 0,
+            int Modificados = 0,
+            int Agregados = 0,
+            int FilasDuplicadas = 0)
+        {
+            public bool SinCambios => Modificados + Agregados == 0;
+        }
 
         // Lo que trae el archivo de actualización para un día (Origen + Tanque + Fecha_Análisis).
         private sealed class DiaArchivo(string archivo, TankDailyOperation operacion)
