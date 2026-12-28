@@ -56,15 +56,8 @@ namespace DashboardApi.Controllers
                 // Guardado estructurado en la base de datos
                 // ═══════════════════════════════════════════════════════
 
-                // 1. Encabezado de la carga
-                var upload = new Upload
-                {
-                    LoteId = Guid.NewGuid(),
-                    FileName = string.Join(", ", archivos.Select(a => a.FileName)),
-                    UploadedAt = DateTime.UtcNow,
-                };
-                _db.Uploads.Add(upload);
-                await _db.SaveChangesAsync();   // para obtener upload.Id
+                // 1. Todo o nada: si algo falla antes del Commit, no queda nada guardado.
+                await using var transaccion = await _db.Database.BeginTransactionAsync();
 
                 // 2. Caches para reutilizar compañías y tanques (evita duplicados)
                 var companias = await _db.Companies.ToDictionaryAsync(c => c.Name, c => c.Id);
@@ -324,23 +317,26 @@ namespace DashboardApi.Controllers
                     await _db.SaveChangesAsync();
                 }
 
+                // ── Armar los periodos de meta (TankTargetPeriod) ──────────────
+                var periodosCreados = await GuardarPeriodosAsync(metasPorClave);
+
+                // ── Encabezado de la carga: se inserta una sola vez, al final y completo ──
+                Upload? upload = null;
                 if (filasInsertadas > 0)
                 {
-                    // ── Rango de años del archivo ──────────────────────────────
-                    // Lo consume GET api/tanks/years para el filtro de años del dashboard.
-                    upload.DateRanges = System.Text.Json.JsonSerializer.Serialize(years.OrderBy(a => a).ToList());
-                    _db.Uploads.Update(upload);
-                    await _db.SaveChangesAsync();
-                }
-                else
-                {
-                    // Ninguna fila nueva (todo repetido): no dejar un Upload huérfano.
-                    _db.Uploads.Remove(upload);
+                    upload = new Upload
+                    {
+                        LoteId = Guid.NewGuid(),
+                        FileName = string.Join(", ", archivos.Select(a => a.FileName)),
+                        UploadedAt = DateTime.UtcNow,
+                        // Lo consume GET api/tanks/years para el filtro de años del dashboard.
+                        DateRanges = System.Text.Json.JsonSerializer.Serialize(years.OrderBy(a => a).ToList()),
+                    };
+                    _db.Uploads.Add(upload);
                     await _db.SaveChangesAsync();
                 }
 
-                // ── Armar los periodos de meta (TankTargetPeriod) ──────────────
-                var periodosCreados = await GuardarPeriodosAsync(metasPorClave);
+                await transaccion.CommitAsync();
 
                 var advertencias = conteoPorArchivo
                     .Where(kv => kv.Value.Repetidas > 0)
@@ -365,8 +361,8 @@ namespace DashboardApi.Controllers
                 {
                     exito = true,
                     mensaje = mensajeGeneral,
-                    loteId = filasInsertadas > 0 ? upload.LoteId : (Guid?)null,
-                    uploadId = filasInsertadas > 0 ? upload.Id : (int?)null,
+                    loteId = upload?.LoteId,
+                    uploadId = upload?.Id,
                     totalFilas = filasCombinadas.Count,
                     filasInsertadas,
                     filasDuplicadas,

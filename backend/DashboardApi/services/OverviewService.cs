@@ -123,11 +123,16 @@ public class OverviewService : IOverviewService
             })
             .ToList();
 
-        // Periodicidad ejecutada = nº de muestreos (filas Measurement, uno por punto de muestreo)
-        // con tipo de visita pre/post/seguimiento. OJO: no es microPoints.Count, que cuenta cada
-        // variable (BSR/BPA/BHT/BAnT) por separado y por eso infla el conteo hasta 4x. La meta usa
-        // los meses con mediciones (pueden ser menos que los meses con operación diaria).
-        decimal periodicityExecuted = measurements.Count(f => VisitSamplingTypes.Contains(f.Standard_Sampling_Type));
+        // Periodicidad ejecutada = nº de visitas: días distintos con Prebache o Seguimiento. DO y DC
+        // del mismo día son una sola visita (Measurement trae una fila por punto de muestreo) y
+        // Postbache no cuenta, igual que en el popup "Detalle de inyección". La meta usa los meses
+        // con mediciones (pueden ser menos que los meses con operación diaria).
+        var visitDates = measurements
+            .Where(f => PeriodicitySamplingTypes.Contains(f.Standard_Sampling_Type))
+            .Select(f => f.Date.Date)
+            .Distinct()
+            .ToList();
+        decimal periodicityExecuted = visitDates.Count;
         decimal? periodicityTarget = SumOrNull(
             MatchedMonthlyValues(measurementMonths, contractualPeriods, p => p.Periodicity.HasValue ? (decimal?)p.Periodicity.Value : null));
 
@@ -271,12 +276,11 @@ public class OverviewService : IOverviewService
                     .Select(m =>
                     {
                         var opsMonth = operations.Where(o => o.Date.Year == year && o.Date.Month == m.Month).ToList();
-                        var medMonth = measurements.Where(x => x.Date.Year == year && x.Date.Month == m.Month).ToList();
                         return new TankSummaryEjecutadoDto
                         {
                             Mes = $"{year:D4}-{m.Month:D2}",
                             AguaRealBls = SumOrNull(opsMonth.Select(o => o.Calculated_FWV)),
-                            PeriodicidadReal = medMonth.Count(x => VisitSamplingTypes.Contains(x.Standard_Sampling_Type)),
+                            PeriodicidadReal = visitDates.Count(d => d.Year == year && d.Month == m.Month),
                             DosisRealPpm = SumOrNull(opsMonth.Select(o => o.Actual_Injected_Dose)),
                             GalonesReales = SumOrNull(opsMonth.Select(o => o.Real_Volume))
                         };
@@ -496,6 +500,9 @@ public class OverviewService : IOverviewService
     // Tipos de visita que cuentan como muestreo: pre, post y seguimientos
     // (se excluyen "No disponible por OPS" y sin tipo).
     private static readonly string[] VisitSamplingTypes = { "Prebache", "Postbache", "Seguimiento" };
+
+    // Tipos que cuentan como visita para la periodicidad (sin Postbache).
+    private static readonly string[] PeriodicitySamplingTypes = { "Prebache", "Seguimiento" };
 
     // Un valor microbiológico está "en control" si es <= 10^2 (100 Bact/mL).
     private const decimal MicroControlThreshold = 100m;

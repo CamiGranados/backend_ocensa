@@ -11,7 +11,7 @@ public interface IAnalysisService
 // Implementation
 public class AnalysisService : IAnalysisService
 {
-    private const decimal BsrControlThreshold = 100m; // 10^2
+    private const decimal BsrControlThreshold = 100m; // 10^2: en control si el valor es <= 100
 
     private readonly AppDbContext _context;
 
@@ -85,7 +85,7 @@ public class AnalysisService : IAnalysisService
 
     // Eventos microbiológicos en control: eventos = registros con Standard_Sampling_Type = "Prebache"
     // (estandarizado en la carga a partir de antes/antes_1/antes_dc/pre_do/...);
-    // un evento está "en control" cuando su BSR_planct (misma compañía y fecha) es menor a 10^2.
+    // un evento está "en control" cuando su BSR_planct (misma compañía y fecha) es menor o igual a 10^2.
     private async Task<MicrobiologicalEventsDto> CalculateMicrobiologicalEvents(long tankId, int[] years)
     {
         var eventKeys = await QueryMeasurements(tankId, years)
@@ -111,7 +111,7 @@ public class AnalysisService : IAnalysisService
             if (bsrByKey.TryGetValue((ev.CompanyId, ev.Date), out var bsrValue))
             {
                 totalWithData++;
-                if (bsrValue < BsrControlThreshold)
+                if (bsrValue <= BsrControlThreshold)
                 {
                     inControl++;
                 }

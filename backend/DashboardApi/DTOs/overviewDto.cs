@@ -22,7 +22,7 @@ public class MedianRetentionDto
     public int TotalRecords { get; set; }
 }
 
-// DTO: Microbiological Events in control (BSR_planct < 10^2 on "antes" events)
+// DTO: Microbiological Events in control (BSR_planct <= 10^2 on "antes" events)
 public class MicrobiologicalEventsDto
 {
     public decimal Percentage { get; set; }

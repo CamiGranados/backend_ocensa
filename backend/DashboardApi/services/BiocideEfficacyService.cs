@@ -16,12 +16,12 @@ public interface IBiocideEfficacyService
 // bacterias planctónicas (BSR/BPA/BHT/BAnT) en un tanque.
 //   1) Por ventana de inyección completa ("Prebache" hasta la siguiente "Prebache"):
 //      vision todo o nada, se queda con el peor resultado del periodo.
-//   2) Por muestra individual (Postbache/Seguimiento): qué % de las veces que se tomó
-//      cada bacteria dio bajo el umbral.
-//   3) THPS promedio según si esa muestra individual quedó controlada o no.
+//   2) Por muestra individual (Prebache/Postbache/Seguimiento): qué % de las veces que se tomó
+//      cada bacteria dio en o bajo el umbral.
+//   3) THPS promedio según si esa muestra individual (sin Prebache) quedó controlada o no.
 public class BiocideEfficacyService : IBiocideEfficacyService
 {
-    private const decimal ControlThreshold = 100m; // 10^2
+    private const decimal ControlThreshold = 100m; // 10^2: en control si el valor es <= 100
     private const string PrebacheType = "Prebache";
     private static readonly string[] ValidSamplingTypes = { "Prebache", "Postbache", "Seguimiento" };
 
@@ -165,7 +165,7 @@ public class BiocideEfficacyService : IBiocideEfficacyService
     }
 
     // Compara la ventana de seguimiento (hasta la siguiente inyección) contra el umbral:
-    // Controlled = el PEOR valor de la ventana quedó bajo el umbral; DaysToExceedThreshold
+    // Controlled = el PEOR valor de la ventana quedó en o bajo el umbral; DaysToExceedThreshold
     // = días desde la inyección hasta la primera muestra que volvió a superarlo (null si
     // nunca rebota). (null, null) si la columna no tuvo ningún dato en la ventana.
     private static (bool? Controlled, int? DaysToExceedThreshold) EvaluateColumn(
@@ -180,9 +180,9 @@ public class BiocideEfficacyService : IBiocideEfficacyService
         if (withValue.Count == 0) return (null, null);
 
         var worst = withValue.Max(x => x.Value);
-        var controlled = worst < ControlThreshold;
+        var controlled = worst <= ControlThreshold;
 
-        var breachDates = withValue.Where(x => x.Value >= ControlThreshold).Select(x => x.Date).ToList();
+        var breachDates = withValue.Where(x => x.Value > ControlThreshold).Select(x => x.Date).ToList();
         int? daysToExceed = breachDates.Count > 0 ? (int)(breachDates.Min() - injectionDate).TotalDays : null;
 
         return (controlled, daysToExceed);
@@ -201,19 +201,17 @@ public class BiocideEfficacyService : IBiocideEfficacyService
     }
 
     // ------------------------------------------------------------------
-    // Tabla 2: por muestra individual (Postbache/Seguimiento).
+    // Tabla 2: por muestra individual (Prebache/Postbache/Seguimiento).
     // ------------------------------------------------------------------
 
     private static SampleControlSummaryDto BuildSampleSummary(List<SampleRow> rows)
     {
-        var postSamples = rows.Where(r => r.StandardSamplingType != PrebacheType).ToList();
+        var bsr = SummarizeColumn(rows, r => r.BsrPlanct);
+        var bpa = SummarizeColumn(rows, r => r.BpaPlanct);
+        var bht = SummarizeColumn(rows, r => r.BhtPlanct);
+        var bant = SummarizeColumn(rows, r => r.BAntPlanct);
 
-        var bsr = SummarizeColumn(postSamples, r => r.BsrPlanct);
-        var bpa = SummarizeColumn(postSamples, r => r.BpaPlanct);
-        var bht = SummarizeColumn(postSamples, r => r.BhtPlanct);
-        var bant = SummarizeColumn(postSamples, r => r.BAntPlanct);
-
-        var generalFlags = postSamples.Select(DetermineSampleControlled).Where(f => f.HasValue).Select(f => f!.Value).ToList();
+        var generalFlags = rows.Select(DetermineSampleControlled).Where(f => f.HasValue).Select(f => f!.Value).ToList();
         var controlPercent = generalFlags.Count > 0 ? Math.Round(100m * generalFlags.Count(v => v) / generalFlags.Count, 1) : (decimal?)null;
 
         return new SampleControlSummaryDto
@@ -246,17 +244,17 @@ public class BiocideEfficacyService : IBiocideEfficacyService
         var values = rows.Select(selector).Where(v => v.HasValue).Select(v => v!.Value).ToList();
         if (values.Count == 0) return (0, null, null);
 
-        var controlPercent = Math.Round(100m * values.Count(v => v < ControlThreshold) / values.Count, 1);
+        var controlPercent = Math.Round(100m * values.Count(v => v <= ControlThreshold) / values.Count, 1);
         return (values.Count, controlPercent, Math.Round(100m - controlPercent, 1));
     }
 
-    // Una muestra queda "controlada" si NINGUNA de las bacterias con dato en esa fila llegó
-    // al umbral; null si la fila no trae ningún dato de bacteria.
+    // Una muestra queda "controlada" si NINGUNA de las bacterias con dato en esa fila superó
+    // el umbral; null si la fila no trae ningún dato de bacteria.
     private static bool? DetermineSampleControlled(SampleRow r)
     {
         var values = new[] { r.BsrPlanct, r.BpaPlanct, r.BhtPlanct, r.BAntPlanct };
         return values.Any(v => v.HasValue)
-            ? values.All(v => !v.HasValue || v.Value < ControlThreshold)
+            ? values.All(v => !v.HasValue || v.Value <= ControlThreshold)
             : null;
     }
 

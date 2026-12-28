@@ -54,8 +54,10 @@ public class MonthlyInjectionsService : IMonthlyInjectionsService
 
         var items = await query
             .OrderBy(o => o.Injection_date)
+            .ThenBy(o => o.Date)
             .Select(o => new MonthlyInjectionDetailDto
             {
+                FechaAnalisis = DateOnly.FromDateTime(o.Date),
                 FechaInyeccion = DateOnly.FromDateTime(o.Injection_date!.Value),
                 FwvEstimadoBls = o.Estimated_FWV,
                 GsvBls = o.GSV_bls,
@@ -69,7 +71,12 @@ public class MonthlyInjectionsService : IMonthlyInjectionsService
                 Bache = o.Measurements
                     .OrderBy(m => m.Id)
                     .Select(m => m.Standard_Sampling_Type)
-                    .FirstOrDefault()
+                    .FirstOrDefault(),
+                PuntosMuestreo = o.Measurements
+                    .Where(m => m.Sampling_Point != "")
+                    .OrderBy(m => m.Sampling_Point)
+                    .Select(m => m.Sampling_Point)
+                    .ToList()
             })
             .ToListAsync(cancellationToken);
 

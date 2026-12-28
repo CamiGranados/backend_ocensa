@@ -7,10 +7,10 @@ public class BiocideEfficacyResponseDto
     // cuenta como no controlada.
     public required InjectionWindowEfficacyDto ByInjectionWindow { get; init; }
 
-    // Tabla 2: por muestra individual (Postbache/Seguimiento), sin mirar la ventana completa.
+    // Tabla 2: por muestra individual (Prebache/Postbache/Seguimiento), sin mirar la ventana completa.
     public required SampleControlSummaryDto BySample { get; init; }
 
-    // Tabla 3: THPS promedio según si esa muestra individual quedó controlada o no.
+    // Tabla 3: THPS promedio según si esa muestra individual (sin Prebache) quedó controlada o no.
     public required List<ThpsByControlStatusDto> ThpsByControlStatus { get; init; }
 
     public static BiocideEfficacyResponseDto Empty => new()

@@ -20,7 +20,7 @@ public interface IBiocideControlService
 // la inyección (la fila "Prebache").
 public class BiocideControlService : IBiocideControlService
 {
-    private const decimal ControlThreshold = 100m; // 10^2
+    private const decimal ControlThreshold = 100m; // 10^2: en control si el valor es <= 100
     private const string PrebacheType = "Prebache";
 
     private readonly AppDbContext _context;
@@ -218,7 +218,7 @@ public class BiocideControlService : IBiocideControlService
             if (values.Count == 0) continue;
 
             hasData = true;
-            if (values.Max() >= ControlThreshold) return false;
+            if (values.Max() > ControlThreshold) return false;
         }
 
         return hasData ? true : null;
