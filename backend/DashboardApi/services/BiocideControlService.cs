@@ -224,13 +224,13 @@ public class BiocideControlService : IBiocideControlService
         return hasData ? true : null;
     }
 
-    // (clave SQL/Excel, etiqueta para el gráfico, selector del valor en la ventana)
-    private static readonly (string Key, string Label, Func<BiocideControlWindowDto, decimal?> Selector)[] BoxplotVariables =
+    // (clave SQL/Excel, etiqueta para el gráfico, selector del valor en la ventana).
+    // VariableSelectionService evalúa esta misma lista.
+    internal static readonly (string Key, string Label, Func<BiocideControlWindowDto, decimal?> Selector)[] BoxplotVariables =
     {
         ("THPS_percent", "THPS (%)", w => w.ThpsPercent),
         ("BSW_percent", "BSW (%)", w => w.BswPercent),
         ("Actual_Injected_Dose", "Dosis real inyectada (ppm)", w => w.ActualInjectedDose),
-        ("Temperature_C", "Temperatura (°C)", w => w.TemperatureC),
         ("Real_Volume", "Volumen real", w => w.RealVolume),
         ("dias_desde_ultima_inyeccion", "Días desde última inyección", w => (decimal?)w.DaysSinceLastInjection),
         ("pH", "pH", w => w.PH),
@@ -255,13 +255,18 @@ public class BiocideControlService : IBiocideControlService
             .ToList();
     }
 
+    // Valores de una variable, ordenados. Igual que el gráfico de Python: se excluyen nulos y
+    // valores <= 0 (un 0 en estas variables es dato faltante/error de captura, no una medición real).
+    internal static List<decimal> ValidValues(
+        IEnumerable<BiocideControlWindowDto> group,
+        Func<BiocideControlWindowDto, decimal?> selector) =>
+        group.Select(selector).Where(v => v is > 0).Select(v => v!.Value).OrderBy(v => v).ToList();
+
     private static BoxplotGroupStatsDto? BuildGroupStats(
         IEnumerable<BiocideControlWindowDto> group,
         Func<BiocideControlWindowDto, decimal?> selector)
     {
-        // Igual que el gráfico de Python: se excluyen nulos y valores <= 0 (un 0 en estas
-        // variables es dato faltante/error de captura, no una medición real).
-        var values = group.Select(selector).Where(v => v.HasValue && v.Value > 0).Select(v => v!.Value).OrderBy(v => v).ToList();
+        var values = ValidValues(group, selector);
         if (values.Count == 0) return null;
 
         var q1 = Percentile(values, 25);

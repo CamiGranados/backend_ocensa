@@ -8,15 +8,18 @@ public class AnalysisController : ControllerBase
     private readonly IAnalysisService _service;
     private readonly IBiocideControlService _biocideControlService;
     private readonly IBiocideEfficacyService _biocideEfficacyService;
+    private readonly IVariableSelectionService _variableSelectionService;
 
     public AnalysisController(
         IAnalysisService service,
         IBiocideControlService biocideControlService,
-        IBiocideEfficacyService biocideEfficacyService)
+        IBiocideEfficacyService biocideEfficacyService,
+        IVariableSelectionService variableSelectionService)
     {
         _service = service;
         _biocideControlService = biocideControlService;
         _biocideEfficacyService = biocideEfficacyService;
+        _variableSelectionService = variableSelectionService;
     }
 
     // POST: api/Analysis/calculate-metrics
@@ -44,6 +47,17 @@ public class AnalysisController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _biocideControlService.GetBiocideControlAsync(request, cancellationToken);
+        return Ok(result);
+    }
+
+    // POST: api/Analysis/variable-selection
+    // Mismo cuerpo que biocide-control: evalúa las variables de esas mismas ventanas.
+    [HttpPost("variable-selection")]
+    public async Task<ActionResult<DashboardApi.DTOs.VariableSelectionResponseDto>> GetVariableSelection(
+        [FromBody] DashboardApi.DTOs.BiocideControlRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _variableSelectionService.GetVariableSelectionAsync(request, cancellationToken);
         return Ok(result);
     }
 

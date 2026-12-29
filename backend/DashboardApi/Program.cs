@@ -94,6 +94,7 @@ builder.Services.AddScoped<DashboardApi.Services.IMicroService, DashboardApi.Ser
 builder.Services.AddScoped<DashboardApi.Services.IPhysicalChemistryService, DashboardApi.Services.PhysicalChemistryService>();
 builder.Services.AddScoped<DashboardApi.Services.IMonthlyInjectionsService, DashboardApi.Services.MonthlyInjectionsService>();
 builder.Services.AddScoped<DashboardApi.Services.IBiocideControlService, DashboardApi.Services.BiocideControlService>();
+builder.Services.AddScoped<DashboardApi.Services.IVariableSelectionService, DashboardApi.Services.VariableSelectionService>();
 builder.Services.AddScoped<DashboardApi.Services.IBiocideEfficacyService, DashboardApi.Services.BiocideEfficacyService>();
 builder.Services.AddScoped<DashboardApi.Services.IUserService, DashboardApi.Services.UserService>();
 builder.Services.AddScoped<DashboardApi.Services.ILimitsService, DashboardApi.Services.LimitsService>();

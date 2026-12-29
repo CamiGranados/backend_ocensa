@@ -18,7 +18,8 @@ public interface IBiocideEfficacyService
 //      vision todo o nada, se queda con el peor resultado del periodo.
 //   2) Por muestra individual (Prebache/Postbache/Seguimiento): qué % de las veces que se tomó
 //      cada bacteria dio en o bajo el umbral.
-//   3) THPS promedio según si esa muestra individual (sin Prebache) quedó controlada o no.
+//   3) THPS promedio según si esa muestra individual (Prebache/Postbache/Seguimiento) quedó controlada o no.
+//      A diferencia del script, aquí también cuentan las muestras Prebache.
 public class BiocideEfficacyService : IBiocideEfficacyService
 {
     private const decimal ControlThreshold = 100m; // 10^2: en control si el valor es <= 100
@@ -265,7 +266,6 @@ public class BiocideEfficacyService : IBiocideEfficacyService
     private static List<ThpsByControlStatusDto> BuildThpsByControlStatus(List<SampleRow> rows)
     {
         return rows
-            .Where(r => r.StandardSamplingType != PrebacheType)
             .Select(r => (Controlled: DetermineSampleControlled(r), r.ThpsPercent))
             .Where(x => x.Controlled.HasValue && x.ThpsPercent.HasValue)
             .GroupBy(x => x.Controlled!.Value)
